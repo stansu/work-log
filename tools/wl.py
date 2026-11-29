@@ -653,8 +653,9 @@ def read_history(start, end):
 
     con.close()
     return {
-        "start": start,
-        "end": end,
+        # 回傳實際有資料的範圍（不是查詢範圍），前端顯示年份才不會誤判
+        "start": days[0]["date"] if days else start,
+        "end": days[-1]["date"] if days else end,
         "days": days,
         "total": round(sum(d["hours"] for d in days), 2),
         "projects": sorted(by_project.values(), key=lambda x: x["hours"], reverse=True),
@@ -771,6 +772,53 @@ def cmd_db(c, args):
 
 def _cell_width(text):
     return sum(2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in str(text))
+
+
+def cmd_prune(args):
+    """刪掉某個日期之前的資料。刪之前會先備份。"""
+    before = args.before
+    try:
+        dt.date.fromisoformat(before)
+    except ValueError:
+        die(f"日期格式不對：{before!r}（要 YYYY-MM-DD）")
+
+    con = db()
+    n_punch = con.execute("SELECT COUNT(*) FROM punch WHERE date < ?", (before,)).fetchone()[0]
+    n_work = con.execute("SELECT COUNT(*) FROM worklog WHERE date < ?", (before,)).fetchone()[0]
+
+    print(f"刪除 {before} 之前的資料：打卡 {n_punch} 筆、工時 {n_work} 筆")
+
+    if not n_punch and not n_work:
+        con.close()
+        print("沒有東西要刪。")
+        return
+
+    if args.dry_run:
+        con.close()
+        print("（--dry-run：沒有刪除任何東西）")
+        return
+
+    if not args.yes:
+        answer = input("確定刪除？ (y/N) ").strip().lower()
+        if answer not in ("y", "yes"):
+            con.close()
+            print("已取消。")
+            return
+
+    path = db_path()
+    if os.path.isfile(path):
+        stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
+        backup = f"{path}.bak-{stamp}"
+        with open(path, "rb") as src, open(backup, "wb") as dst:
+            dst.write(src.read())
+        print(f"已備份：{backup}")
+
+    con.execute("DELETE FROM punch WHERE date < ?", (before,))
+    con.execute("DELETE FROM worklog WHERE date < ?", (before,))
+    con.commit()
+    left = con.execute("SELECT MIN(date) FROM punch").fetchone()[0]
+    con.close()
+    print(f"✔ 完成。現在最早的打卡是 {left}")
 
 
 def cmd_query(args):
@@ -956,6 +1004,11 @@ def main():
 
     sub.add_parser("db", help="本機資料庫概況")
 
+    pr = sub.add_parser("prune", help="刪掉某個日期之前的資料")
+    pr.add_argument("--before", required=True, metavar="YYYY-MM-DD")
+    pr.add_argument("--yes", action="store_true")
+    pr.add_argument("--dry-run", action="store_true")
+
     q = sub.add_parser("query", help="直接查本機資料庫（SQL）")
     q.add_argument("sql", help="SELECT ... ")
     q.add_argument("--limit", type=int, default=200)
@@ -972,6 +1025,8 @@ def main():
 
     if args.cmd == "query":
         return cmd_query(args)
+    if args.cmd == "prune":
+        return cmd_prune(args)
 
     if args.cmd in ("history", "db") or (args.cmd == "export" and args.from_db):
         # 這幾個只讀本機資料庫，不需要連線
