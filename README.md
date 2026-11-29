@@ -109,6 +109,17 @@ python3 tools/wl.py auto-out --dry-run  # 只看會做什麼
 它會自己判斷：沒上班卡 → 不動；已打過 → 不動；還沒到時間 → 不動。
 超過下班時段（系統設定的 `out_end`，通常是 19:00）也不打卡，請改用補打卡申請。
 
+**沒有 cron 的機器**（例如 Fedora 預設沒裝 cronie）可以用 systemd 使用者計時器，
+不需要 root：
+
+```bash
+bash deploy/install.sh
+systemctl --user list-timers wl-out.timer    # 看下次執行時間
+journalctl --user -u wl-out.service -n 20   # 看執行記錄
+```
+
+Windows 就用內建的「工作排程器」，動作填 `python`、引數填 `tools\wl.py auto-out`。
+
 ### 下班時間怎麼算
 
 午休不計入工時，而且**早到不算**（8 點才開始算）：

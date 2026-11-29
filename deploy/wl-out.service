@@ -1,0 +1,7 @@
+[Unit]
+Description=差勤系統：自動下班打卡
+
+[Service]
+Type=oneshot
+WorkingDirectory=__DIR__
+ExecStart=/usr/bin/python3 __DIR__/tools/wl.py auto-out

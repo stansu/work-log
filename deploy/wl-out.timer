@@ -1,0 +1,10 @@
+[Unit]
+Description=每 5 分鐘檢查是否該打下班卡
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+Unit=wl-out.service
+
+[Install]
+WantedBy=timers.target
