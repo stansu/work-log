@@ -198,6 +198,10 @@ class Client:
     def cookie_string(self):
         return "; ".join(f"{c.name}={c.value}" for c in self._cookies_for_app())
 
+    def xsrf(self):
+        """差勤系統那份 XSRF-TOKEN（jar 裡也有一份同名的屬於 SSO）。"""
+        return next((c.value for c in self._cookies_for_app() if c.name == "XSRF-TOKEN"), None)
+
     def fetch_many(self, paths, workers=10):
         """併發抓多個 GET。伺服器每個請求要 1–2 秒，一條一條來會等到天荒地老。"""
         cookie = self.cookie_string()
@@ -227,7 +231,7 @@ class Client:
         data = None
 
         if method != "GET":
-            xsrf = next((c.value for c in self._cookies_for_app() if c.name == "XSRF-TOKEN"), None)
+            xsrf = self.xsrf()
             if xsrf:
                 headers["X-XSRF-TOKEN"] = urllib.parse.unquote(xsrf)
             headers["Content-Type"] = "application/json"

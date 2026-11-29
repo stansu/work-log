@@ -1,0 +1,292 @@
+#!/usr/bin/env python3
+"""
+本機網頁介面（Python 版）。
+
+瀏覽器只跟 127.0.0.1 講話，由這支程式代替你去呼叫差勤系統——
+所以沒有 CORS 問題，帳密也只在這台電腦上。
+
+    python3 tools/serve.py          # → http://127.0.0.1:8787
+    python3 tools/serve.py --port 9000
+
+只用標準函式庫。
+"""
+
+import argparse
+import json
+import os
+import sys
+import threading
+import time
+import urllib.parse
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from wl import Client, UA, load_config, today  # noqa: E402
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+HOURS_TTL = 300  # 秒
+
+_cache = {"at": 0, "data": None}
+_lock = threading.Lock()
+
+
+class Api:
+    """登入後把 cookie 固定下來，之後每個請求自己帶，這樣才能多執行緒併發。"""
+
+    def __init__(self, client):
+        self.base = client.cfg["appOrigin"].rstrip("/")
+        self.cookie = client.cookie_string()
+        self.xsrf = client.xsrf()
+
+    def _request(self, path, method="GET", payload=None):
+        headers = {
+            "User-Agent": UA,
+            "Accept": "application/json",
+            "X-Requested-With": "XMLHttpRequest",
+        }
+        if self.cookie:
+            headers["Cookie"] = self.cookie
+
+        data = None
+        if method != "GET":
+            headers["Content-Type"] = "application/json"
+            if self.xsrf:
+                headers["X-XSRF-TOKEN"] = urllib.parse.unquote(self.xsrf)
+            data = json.dumps(payload or {}).encode()
+
+        req = urllib.request.Request(self.base + path, data=data, headers=headers, method=method)
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            text = resp.read().decode("utf-8", "replace")
+
+        if text.lstrip().lower().startswith("<!doctype"):
+            raise RuntimeError("登入狀態失效，請重開 serve.py")
+        return json.loads(text)
+
+    def get(self, path):
+        return self._request(path)
+
+    def post(self, path, payload):
+        return self._request(path, "POST", payload)
+
+    def get_many(self, paths, workers=8):
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            return list(pool.map(self.get, paths))
+
+
+def month_data(api):
+    with _lock:
+        if _cache["data"] and time.time() - _cache["at"] < HOURS_TTL:
+            return _cache["data"]
+
+    t = today()
+    start = t[:8] + "01"
+    ov = api.get(f"/check/breakdown/overview?start={start}&end={t}")
+    dates = sorted({r["date"] for r in ov.get("records", []) if start <= r["date"] <= t})
+
+    recs = api.get_many([f"/check/breakdown/records?date={d}" for d in dates]) if dates else []
+
+    days = []
+    used = {}
+    for date, rec in zip(dates, recs):
+        rows = (rec or {}).get("records") or []
+        days.append({
+            "date": date,
+            "hours": round(sum(float(r.get("hours") or 0) for r in rows), 2),
+            "count": len(rows),
+        })
+        for r in rows:
+            no = r.get("project_no")
+            if not no:
+                continue
+            cur = used.setdefault(no, {
+                "project_no": no,
+                "project_name": r.get("project_name") or "",
+                "accounting_no": r.get("accounting_no") or "",
+                "lastUsed": date, "uses": 0, "hours": 0.0,
+            })
+            cur["lastUsed"] = date
+            cur["uses"] += 1
+            cur["hours"] = round(cur["hours"] + float(r.get("hours") or 0), 2)
+
+    data = {
+        "days": days,
+        "total": round(sum(d["hours"] for d in days), 2),
+        "projects": sorted(used.values(), key=lambda x: (x["lastUsed"], x["uses"]), reverse=True),
+    }
+    with _lock:
+        _cache["data"] = data
+        _cache["at"] = time.time()
+    return data
+
+
+def make_routes(api, ui_html, app_origin):
+    def status():
+        d = today()
+        s = api.get(f"/check/status?date={d}")
+        return {"date": d, **s}
+
+    def records():
+        t = today()
+        start = t[:8] + "01"
+        data = api.get(f"/check/records?start={start}&end={t}")
+        rows = [r for r in data.get("records", []) if start <= r["date"] <= t]
+        return {"records": rows}
+
+    def logs():
+        return api.get(f"/check/breakdown/records?date={today()}")
+
+    def hours():
+        return month_data(api)
+
+    def projects():
+        return api.get("/check/breakdown/autocomplete?q=&c=project_no")
+
+    def overview():
+        return api.get("/check/overview")
+
+    def punch(body):
+        kind = (body or {}).get("kind")
+        if kind not in ("in", "out"):
+            raise ValueError("kind 只能是 in 或 out")
+        d = today()
+        s = api.get(f"/check/status?date={d}")
+        if kind == "in" and s.get("in"):
+            return {"ok": True, "time": s["in"]}
+        if kind == "out" and s.get("out"):
+            return {"ok": True, "time": s["out"]}
+        if kind == "out" and not s.get("in"):
+            raise ValueError("今天還沒上班打卡")
+
+        location = s.get("in_position" if kind == "in" else "out_position") or ""
+        api.post(f"/check/punch-{kind}", {"location": location, "date": d})
+        after = api.get(f"/check/status?date={d}")
+        t = after.get("in" if kind == "in" else "out")
+        if not t:
+            raise ValueError("送出後狀態沒更新，請手動確認")
+        return {"ok": True, "time": t}
+
+    def breakdown(body):
+        b = body or {}
+        d = b.get("date") or today()
+        if not b.get("project_no"):
+            raise ValueError("沒有選專案")
+        h = float(b.get("hours") or 0)
+        if not 0 < h <= 24:
+            raise ValueError("時數要在 0–24 之間")
+
+        cur = api.get(f"/check/breakdown/records?date={d}")
+        rows = [{k: v for k, v in r.items() if k != "is_new"} for r in cur.get("records") or []]
+        before = len(rows)
+        rows.append({
+            "project_no": b["project_no"],
+            "project_name": b.get("project_name") or "",
+            "accounting_no": b.get("accounting_no") or "",
+            "work": b.get("work") or None,
+            "hours": h,
+        })
+        api.post("/check/breakdown/records", {"date": d, "payload": rows})
+
+        after = api.get(f"/check/breakdown/records?date={d}")
+        saved = after.get("records") or []
+        if len(saved) <= before:
+            raise ValueError("送出後筆數沒增加，請手動確認")
+        with _lock:
+            _cache["data"] = None
+        return {
+            "ok": True,
+            "records": saved,
+            "dayTotal": round(sum(float(r.get("hours") or 0) for r in saved), 2),
+        }
+
+    return {
+        ("GET", "/api/status"): status,
+        ("GET", "/api/records"): records,
+        ("GET", "/api/logs"): logs,
+        ("GET", "/api/hours"): hours,
+        ("GET", "/api/projects"): projects,
+        ("GET", "/api/overview"): overview,
+        ("POST", "/api/punch"): punch,
+        ("POST", "/api/breakdown"): breakdown,
+    }
+
+
+def main():
+    ap = argparse.ArgumentParser(description="本機網頁介面")
+    ap.add_argument("--port", type=int, default=8787)
+    ap.add_argument("--config")
+    args = ap.parse_args()
+
+    client = Client(load_config(args.config))
+    print("登入中…", flush=True)
+    client.login()
+    api = Api(client)
+
+    with open(os.path.join(HERE, "ui.html"), encoding="utf-8") as f:
+        ui_html = f.read().replace("{{APP_ORIGIN}}", client.cfg["appOrigin"].rstrip("/"))
+
+    routes = make_routes(api, ui_html, client.cfg["appOrigin"])
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, fmt, *a):
+            pass
+
+        def _send(self, code, body, ctype="application/json; charset=utf-8"):
+            raw = body if isinstance(body, bytes) else body.encode("utf-8")
+            self.send_response(code)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(raw)
+
+        def _json(self, code, obj):
+            self._send(code, json.dumps(obj, ensure_ascii=False))
+
+        def do_GET(self):
+            path = urllib.parse.urlparse(self.path).path
+            if path in ("/", "/index.html"):
+                return self._send(200, ui_html, "text/html; charset=utf-8")
+            fn = routes.get(("GET", path))
+            if not fn:
+                return self._json(404, {"error": "not found"})
+            try:
+                self._json(200, fn())
+            except Exception as exc:  # noqa: BLE001
+                self._json(500, {"error": str(exc)})
+
+        def do_POST(self):
+            path = urllib.parse.urlparse(self.path).path
+            origin = self.headers.get("Origin", "")
+            if origin and not any(h in origin for h in ("127.0.0.1", "localhost", "::1")):
+                return self._json(403, {"error": "origin not allowed"})
+
+            fn = routes.get(("POST", path))
+            if not fn:
+                return self._json(404, {"error": "not found"})
+
+            length = int(self.headers.get("Content-Length") or 0)
+            try:
+                body = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+            except json.JSONDecodeError:
+                body = {}
+
+            try:
+                self._json(200, fn(body))
+            except Exception as exc:  # noqa: BLE001
+                self._json(500, {"error": str(exc)})
+
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
+    print(f"打卡介面： http://127.0.0.1:{args.port}")
+    print("（只綁在本機，關掉這個終端機就結束）")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nbye")
+
+
+if __name__ == "__main__":
+    main()
