@@ -232,7 +232,7 @@
       if (window.__wlPanelToggle) window.__wlPanelToggle();
       return;
     }
-    var SRC = '__SRC__';
+    var SRC = __SRC__;
     var n = document.createElement('div');
     n.style.cssText = 'position:fixed;right:20px;bottom:20px;z-index:2147483647;'
       + 'background:rgb(30,91,184);color:rgb(255,255,255);padding:12px 16px;border-radius:10px;'
@@ -259,7 +259,7 @@
   }
 
   function wlDiag() {
-    var SRC = '__SRC__';
+    var SRC = __SRC__;
     var out = ['網址：' + location.hostname, '面板：' + (window.__wlPanelLoaded ? '已載入' : '未載入')];
     fetch(SRC + '?t=' + Date.now())
       .then(function (r) { out.push('取得腳本：HTTP ' + r.status); })
