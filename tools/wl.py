@@ -646,10 +646,13 @@ def read_history(start, end):
         for r in rows:
             key = r["project_no"]
             cur = by_project.setdefault(key, {
-                "project_no": key, "project_name": r["project_name"] or "", "hours": 0.0, "count": 0,
+                "project_no": key, "project_name": r["project_name"] or "",
+                "hours": 0.0, "count": 0, "first": r["date"], "last": r["date"],
             })
             cur["hours"] = round(cur["hours"] + r["hours"], 2)
             cur["count"] += 1
+            cur["first"] = min(cur["first"], r["date"])
+            cur["last"] = max(cur["last"], r["date"])
 
     con.close()
     return {

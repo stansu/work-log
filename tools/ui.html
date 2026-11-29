@@ -166,7 +166,7 @@
   .tabs button.on { background: var(--accent); color: var(--accent-ink); }
   body.rec-view .wrap { max-width: 1040px; }
 
-  #rec-mode { grid-template-columns: repeat(2, 1fr); margin-bottom: 10px; }
+  #rec-mode { grid-template-columns: repeat(3, 1fr); margin-bottom: 10px; }
 
   .cols { border: 1px solid var(--line); border-radius: 10px; margin-bottom: 10px; background: var(--bg); }
   .cols summary { padding: 9px 12px; font-size: 13px; color: var(--muted); }
@@ -291,6 +291,11 @@
       <div class="seg" id="rec-mode">
         <button data-mode="day" class="on">每日</button>
         <button data-mode="item">工時明細</button>
+        <button data-mode="proj">專案</button>
+      </div>
+
+      <div class="bar" id="proj-bar" hidden>
+        <select id="rec-project"><option value="">全部專案</option></select>
       </div>
 
       <details class="cols">
@@ -308,7 +313,7 @@
       <div class="total"><span id="rec-count">—</span><span id="rec-total">—</span></div>
     </div>
 
-    <div class="card">
+    <div class="card" id="proj-summary-card">
       <h2>各專案累計</h2>
       <div id="hist-projects" class="muted">—</div>
     </div>
@@ -877,6 +882,15 @@ const DAY_COLS = [
   { k: 'date', t: '日期' }, { k: 'in', t: '上班' }, { k: 'out', t: '下班' },
   { k: 'hours', t: '工時', num: true }, { k: 'status', t: '備註', muted: true },
 ];
+const PROJ_COLS = [
+  { k: 'project_no', t: '專案代號' }, { k: 'project_name', t: '專案名稱' },
+  { k: 'count', t: '筆數', num: true }, { k: 'hours', t: '時數', num: true },
+  { k: 'first', t: '首次' }, { k: 'last', t: '最後' },
+];
+const PROJ_DETAIL_COLS = [
+  { k: 'date', t: '日期' }, { k: 'work', t: '階段' },
+  { k: 'hours', t: '時數', num: true },
+];
 const ITEM_COLS = [
   { k: 'date', t: '日期' }, { k: 'project_no', t: '專案代號' }, { k: 'project_name', t: '專案名稱' },
   { k: 'work', t: '階段' }, { k: 'hours', t: '時數', num: true },
@@ -888,18 +902,32 @@ let recMode = 'day';
 let recSort = { key: 'date', dir: 1 };
 const hiddenCols = new Set();
 
-const curCols = () => (recMode === 'day' ? DAY_COLS : ITEM_COLS);
+let recProject = '';
+
+function curCols() {
+  if (recMode === 'day') return DAY_COLS;
+  if (recMode === 'proj') return recProject ? PROJ_DETAIL_COLS : PROJ_COLS;
+  return ITEM_COLS;
+}
 
 function recRows() {
   if (!histData) return [];
+
   if (recMode === 'day') {
     return histData.days.map(d => ({
       date: d.date, in: d.in, out: d.out, hours: d.hours, status: d.status,
     }));
   }
+
   const out = [];
   for (const d of histData.days) {
     for (const p of d.projects) out.push({ date: d.date, ...p });
+  }
+
+  if (recMode === 'item') return out;
+  if (recMode === 'proj') {
+    if (recProject) return out.filter(r => r.project_no === recProject);
+    return histData.projects;
   }
   return out;
 }
@@ -947,6 +975,17 @@ function renderRecTable() {
   const total = rows.reduce((s, r) => s + Number(r.hours || 0), 0);
   $('rec-count').textContent = `${rows.length} 列`;
   $('rec-total').textContent = `合計 ${round(total)} h`;
+}
+
+function renderProjectPicker() {
+  const sel = $('rec-project');
+  const projects = histData ? histData.projects || [] : [];
+
+  sel.innerHTML = '<option value="">全部專案</option>' + projects.map(p =>
+    `<option value="${esc(p.project_no)}">${esc(p.project_name || p.project_no)}</option>`).join('');
+
+  if (recProject && !projects.some(p => p.project_no === recProject)) recProject = '';
+  sel.value = recProject;
 }
 
 function renderColPicks() {
@@ -1007,6 +1046,7 @@ async function loadHistory() {
   }
 
   showYear = String(histData.start).slice(0, 4) !== String(histData.end).slice(0, 4);
+  renderProjectPicker();
   renderRecTable();
   renderColPicks();
 
@@ -1098,10 +1138,19 @@ document.querySelectorAll('#rec-mode button').forEach(b => {
   b.onclick = () => {
     recMode = b.dataset.mode;
     document.querySelectorAll('#rec-mode button').forEach(x => x.classList.toggle('on', x === b));
-    recSort = { key: 'date', dir: 1 };
+    $('proj-bar').hidden = recMode !== 'proj';
+    $('proj-summary-card').hidden = recMode === 'proj';
+    recSort = { key: recMode === 'proj' && !recProject ? 'hours' : 'date', dir: recMode === 'proj' && !recProject ? -1 : 1 };
     renderRecTable();
     renderColPicks();
   };
+});
+
+$('rec-project').addEventListener('change', () => {
+  recProject = $('rec-project').value;
+  recSort = { key: recProject ? 'date' : 'hours', dir: recProject ? 1 : -1 };
+  renderRecTable();
+  renderColPicks();
 });
 
 $('hist-sync').onclick = syncMonth;
