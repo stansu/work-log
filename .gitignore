@@ -1,6 +1,7 @@
 config.json
 _local/
-_local/.cookies.txt
 shot/
-*.log
+__pycache__/
+*.pyc
 .cookies.txt
+*.log
