@@ -1,8 +1,9 @@
 # 打卡小工具
 
-把公司差勤系統的**出勤打卡**與**工時回報**變成一顆按鈕。不用安裝任何東西，裝成書籤就能用。
+公司差勤系統的**出勤打卡**與**工時回報**，用一支 Python 腳本搞定：
+有網頁介面、有指令列、可以排程自動打卡，也能匯出匯入 CSV。
 
-**安裝頁：<https://stansu.github.io/work-log/>**
+只用標準函式庫，不需要 `pip install` 任何東西。
 
 ![介面](screenshot.png)
 
@@ -24,26 +25,14 @@
 
 ## 怎麼運作
 
-`docs/wl-panel.js` 會被**注入到差勤系統的頁面裡**執行。它不是獨立網頁，而是跑在系統自己的網域上，所以：
+```
+瀏覽器 ──→ 127.0.0.1:8787（serve.py）──→ 差勤系統
+```
 
-- 同源 → 沒有 CORS 問題
-- 用瀏覽器現成的登入狀態 → 不需要、也不會碰你的密碼
-- POST 要的 `X-XSRF-TOKEN` 直接從 cookie 解出來
+瀏覽器只跟本機講話，由 Python 替你去登入、呼叫 API，所以沒有 CORS 問題，
+帳密也只留在這台電腦上。
 
-載入失敗時會自動改用 `fetch` + `eval`，並在頁面上顯示原因；安裝頁另有「執行診斷」與「下載書籤檔」。
-
-## 為什麼不能只做一個網址給大家用
-
-差勤系統有兩道鎖，任何放在 `github.io` 上的**獨立**靜態網頁都過不去：
-
-1. **沒有 CORS**：它不對外回 `Access-Control-Allow-Origin`，別的網域發出的請求會被瀏覽器擋掉。
-2. **cookie 是 `SameSite=Lax`**：跨站的請求根本不會帶上登入狀態。
-
-書籤版之所以可行，就是因為它注入到系統頁面裡執行，同一個網域，兩道鎖都不存在。
-
-## 自動打卡（Python）
-
-書籤版要人點；想排程自動打卡就用這個。**只用 Python 標準函式庫，不需要 pip 安裝任何東西。**
+## 快速開始
 
 ```bash
 python3 tools/wl.py status
@@ -51,7 +40,7 @@ python3 tools/wl.py in --yes        # 給排程用
 python3 tools/wl.py out --yes
 ```
 
-### 第一次使用
+### 安裝
 
 1. 確認有 Python：`python3 --version`（Windows 用 `py --version`）｜需要 3.8 以上
 2. 把 `tools/wl.py` 放到想放的位置（**單一檔案就夠**，不用整個 repo）
@@ -98,7 +87,7 @@ Windows 就用內建的「工作排程器」，動作填 `python`、引數填 `t
 python3 tools/serve.py        # → http://127.0.0.1:8787
 ```
 
-畫面跟書籤版一樣（同一份 `tools/ui.html`），只是改由 Python 在背後呼叫 API。
+畫面就是上面那張圖，按鈕會即時反映狀態。
 一樣只綁 127.0.0.1，關掉終端機就結束。
 
 ## 匯出 / 匯入
@@ -131,16 +120,12 @@ python3 tools/wl.py import --file hours.csv --yes
 | 工時總覽 | `GET /check/breakdown/overview?start=&end=` |
 | 補打卡 | `POST /api/attendance/apply-punch` |
 
-## 開發
+## 開發筆記
 
-```bash
-node dev/mock.js     # 假的 API + 示範頁 → http://127.0.0.1:8790
-                     # 加 ?drive=1 會自動跑一遍「選專案 → 計時 → 寫入」
-node dev/bmtest.js   # 端到端測試：把安裝頁產生的書籤碼原封不動執行
-                     # → http://127.0.0.1:8791（需要 mock 也在跑）
-```
-
-`dev/bmtest.js` 是用來確認「點了書籤之後面板會不會出現」的，改完 `docs/` 建議跑一次。
+- `serve.py` 與 `wl.py` 共用 `Client`，改登入或 API 只要改 `wl.py` 一處。
+- Python 的 cookie jar 不是執行緒安全的，所以登入後把 cookie 快照成字串，
+  每個請求自己帶——這樣才能併發抓 19 天的工時（46 秒 → 9 秒）。
+- 改 `tools/ui.html` 之後重開 `serve.py` 就會生效（HTML 是啟動時讀的）。
 
 ## 打錯卡
 
@@ -153,16 +138,16 @@ node dev/bmtest.js   # 端到端測試：把安裝頁產生的書籤碼原封不
 - `/check/breakdown/overview` 只回「有填過的日期」，**沒有時數**；算總計得一天一天抓 `records`。
 - 工時回報的寫入是**整批覆蓋**：送出時要把當天既有的所有列一起送回去，只送新的一列會洗掉其他列。
 - 專案使用紀錄沒有 API，是由本月每日 `records` 反推的。
-- 書籤碼裡的網址若被多包一層引號，腳本會**無聲失敗**——所以有 `dev/bmtest.js`。
+- cookie jar 裡有兩份同名的 `XSRF-TOKEN`（SSO 一份、差勤系統一份），抓錯那份會拿到 419。
+- 每個 API 請求要 1.5–2 秒，登入要 6 個來回，所以第一次啟動約 10 秒。之後用快取的 session 約 2 秒。
 
 ## 檔案
 
 ```
-docs/wl-panel.js   書籤版本體
-docs/index.html    安裝頁（GitHub Pages）
-dev/mock.js        假的 API
-dev/bmtest.js      書籤碼的端到端測試
-.github/workflows/pages.yml
+tools/wl.py      指令列：打卡、紀錄、匯出、匯入
+tools/serve.py   本機網頁介面
+tools/ui.html    介面本體
+screenshot*.png  README 用的截圖
 ```
 
 ## 注意
