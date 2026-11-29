@@ -41,9 +41,12 @@ from http.cookiejar import MozillaCookieJar
 UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0 Safari/537.36")
 
+HERE = os.path.dirname(os.path.abspath(__file__))
 CONFIG_PATHS = [
-    "config.json",
+    "config.json",                                    # 目前目錄
     os.path.join("_local", "config.json"),
+    os.path.join(HERE, "config.json"),                # 腳本旁邊
+    os.path.join(HERE, "..", "_local", "config.json"),
     os.path.expanduser("~/.config/work-log/config.json"),
 ]
 
@@ -62,7 +65,15 @@ def load_config(path=None):
             cfg["_configPath"] = os.path.abspath(c)
             break
     else:
-        die("找不到 config.json（或 --config 指定的檔案）")
+        die("找不到設定檔。請建立 config.json（或 --config 指定路徑），內容：\n"
+            '    {\n'
+            '      "username": "帳號",\n'
+            '      "password": "密碼",\n'
+            '      "ssoOrigin": "https://<SSO 網域>",\n'
+            '      "appOrigin": "https://<差勤系統網域>",\n'
+            '      "loginPath": "/<登入頁路徑>"\n'
+            '    }\n'
+            "  可以放在：目前目錄、腳本旁邊、_local/、或 ~/.config/work-log/")
 
     missing = [k for k in ("ssoOrigin", "appOrigin", "loginPath") if not cfg.get(k)]
     if missing:

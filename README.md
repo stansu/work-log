@@ -51,7 +51,32 @@ python3 tools/wl.py in --yes        # 給排程用
 python3 tools/wl.py out --yes
 ```
 
-設定檔放在 `tools/` 上層或 `_local/`（格式見 `_local/config.example.json`）。
+### 第一次使用
+
+1. 確認有 Python：`python3 --version`（Windows 用 `py --version`）｜需要 3.8 以上
+2. 把 `tools/wl.py` 放到想放的位置（**單一檔案就夠**，不用整個 repo）
+3. 建設定檔，放在下列任一位置（腳本會依序找）：
+
+   ```
+   ./config.json
+   ./_local/config.json
+   腳本旁邊的 config.json
+   腳本上層的 _local/config.json
+   ~/.config/work-log/config.json
+   ```
+
+   ```json
+   {
+     "username": "帳號",
+     "password": "密碼",
+     "ssoOrigin": "https://<SSO 網域>",
+     "appOrigin": "https://<差勤系統網域>",
+     "loginPath": "/<登入頁路徑>"
+   }
+   ```
+
+4. `python3 tools/wl.py status` 看到打卡狀態就成功了
+
 第一次登入約 10 秒，之後會用快取的 session，約 2 秒。
 
 排程（Linux / macOS）：
