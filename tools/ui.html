@@ -93,6 +93,9 @@
   details[open] .chev { transform: rotate(180deg); }
   details[open] summary { border-bottom: 1px solid var(--line); }
   .body { padding: 6px 18px 14px; }
+  .bar { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
+  .bar input { flex: 1; }
+  .bar .btn { flex: 0 0 auto; padding: 9px 14px; font-size: 13px; }
   .total { display: flex; justify-content: space-between; padding-top: 8px; margin-top: 6px; border-top: 1px solid var(--line); font-weight: 700; }
 
   /* 計時器 */
@@ -102,7 +105,7 @@
   .timer-run .st { color: var(--muted); font-size: 12.5px; }
   .field { margin-bottom: 10px; }
   .field label { display: block; font-size: 12.5px; color: var(--muted); margin-bottom: 5px; }
-  select, input[type="text"], input[type="number"] {
+  select, input[type="text"], input[type="number"], input[type="month"] {
     width: 100%; font: inherit; font-size: 14px; padding: 10px 12px; border-radius: 10px;
     border: 1px solid var(--line); background: var(--bg); color: var(--ink);
   }
@@ -221,6 +224,20 @@
     <summary><span>本月打卡紀錄</span><span class="chev"></span></summary>
     <div class="body">
       <table><tbody id="records"><tr><td class="muted">載入中…</td></tr></tbody></table>
+    </div>
+  </details>
+
+  <details id="hist-card">
+    <summary><span>歷史紀錄（本機資料庫）</span><span class="chev"></span></summary>
+    <div class="body">
+      <div class="bar">
+        <input type="month" id="hist-month">
+        <button class="btn" id="hist-sync">同步</button>
+      </div>
+      <table><tbody id="hist-rows"><tr><td class="muted">選一個月份</td></tr></tbody></table>
+      <div class="total"><span>合計</span><span id="hist-total">—</span></div>
+      <h2 style="margin-top:16px">各專案累計</h2>
+      <div id="hist-projects" class="muted">—</div>
     </div>
   </details>
 
@@ -780,6 +797,73 @@ document.querySelectorAll('#mode-seg button').forEach(b => {
 mqDark.addEventListener('change', applyTheme);
 applyTheme();
 
+
+/* ---------------- 歷史紀錄（本機資料庫） ---------------- */
+
+async function loadHistory() {
+  const month = $('hist-month').value || today.slice(0, 7);
+  let data;
+  try {
+    data = await getJSON('/api/history?month=' + encodeURIComponent(month));
+  } catch (e) {
+    $('hist-rows').innerHTML = `<tr><td class="muted">${e.message}</td></tr>`;
+    return;
+  }
+
+  const rows = data.days || [];
+  if (!rows.length) {
+    $('hist-rows').innerHTML = `<tr><td class="muted">本機沒有 ${month} 的資料，按「同步」抓下來</td></tr>`;
+    $('hist-total').textContent = '—';
+    $('hist-projects').textContent = '—';
+    return;
+  }
+
+  $('hist-rows').innerHTML = rows.map(d => `<tr>
+      <td class="d">${d.date.slice(5)}</td>
+      <td>${d.in || '—'}</td>
+      <td>${d.out || '—'}</td>
+      <td class="n">${d.hours} h</td>
+      <td class="n muted">${esc(d.status || '')}</td>
+    </tr>`).join('');
+  $('hist-total').textContent = data.total + ' h';
+
+  const projects = data.projects || [];
+  $('hist-projects').innerHTML = projects.length
+    ? projects.map(p => `<div class="row">
+          <span>${esc(p.project_name || p.project_no)}<span class="sub"> · ${p.count} 筆</span></span>
+          <span class="v">${p.hours} h</span>
+        </div>`).join('')
+    : '—';
+}
+
+async function syncMonth() {
+  const btn = $('hist-sync');
+  const month = $('hist-month').value || today.slice(0, 7);
+  btn.disabled = true;
+  btn.textContent = '同步中…';
+  try {
+    const r = await getJSON('/api/sync', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ month }),
+    });
+    toast(`✔ ${month}：打卡 ${r.punch} 天、工時 ${r.worklog} 筆`);
+    await loadHistory();
+    loadHours().catch(() => {});
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '同步';
+  }
+}
+
+$('hist-sync').onclick = syncMonth;
+$('hist-month').addEventListener('change', () => loadHistory().catch(() => {}));
+$('hist-card').addEventListener('toggle', () => {
+  if ($('hist-card').open) loadHistory().catch(() => {});
+});
+
 /* ---------------- 啟動 ---------------- */
 
 function tick() {
@@ -794,6 +878,8 @@ async function refresh() {
   loadHours().catch(() => {});
   loadOverview().catch(() => {});
 }
+
+$('hist-month').value = new Date().toISOString().slice(0, 7);
 
 tick(); setInterval(tick, 1000);
 setInterval(updateCountdown, 1000);

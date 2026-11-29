@@ -25,7 +25,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from wl import (Client, UA, compute_out, db, db_save_punch,  # noqa: E402
-                db_save_worklog, fmt_ts, load_config, today)
+                db_save_worklog, fmt_ts, load_config, month_bounds,
+                read_history, sync_month, today)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOURS_TTL = 300  # 秒
@@ -71,6 +72,12 @@ class Api:
 
     def post(self, path, payload):
         return self._request(path, "POST", payload)
+
+    def api(self, path, method="GET", payload=None):
+        return self._request(path, method, payload)
+
+    def fetch_many(self, paths, workers=8):
+        return self.get_many(paths, workers)
 
     def get_many(self, paths, workers=8):
         with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -124,7 +131,7 @@ def month_data(api):
 
 
 def make_routes(api, ui_html, app_origin, cfg):
-    def status():
+    def status(query=None):
         d = today()
         s = api.get(f"/check/status?date={d}")
         in_time = fmt_ts(s.get("in"))
@@ -139,24 +146,37 @@ def make_routes(api, ui_html, app_origin, cfg):
                 pass
         return resp
 
-    def records():
+    def records(query=None):
         t = today()
         start = t[:8] + "01"
         data = api.get(f"/check/records?start={start}&end={t}")
         rows = [r for r in data.get("records", []) if start <= r["date"] <= t]
         return {"records": rows}
 
-    def logs():
+    def logs(query=None):
         return api.get(f"/check/breakdown/records?date={today()}")
 
-    def hours():
+    def hours(query=None):
         return month_data(api)
 
-    def projects():
+    def projects(query=None):
         return api.get("/check/breakdown/autocomplete?q=&c=project_no")
 
-    def overview():
+    def overview(query=None):
         return api.get("/check/overview")
+
+    def history(query):
+        month = query.get("month", [None])[0] if query else None
+        start, end = month_bounds(month)
+        return read_history(start, end)
+
+    def sync(body):
+        month = (body or {}).get("month")
+        start, end = month_bounds(month)
+        stats = sync_month(api, start, end)
+        with _lock:
+            _cache["data"] = None
+        return stats
 
     def punch(body):
         kind = (body or {}).get("kind")
@@ -229,6 +249,8 @@ def make_routes(api, ui_html, app_origin, cfg):
         }
 
     return {
+        ("GET", "/api/history"): history,
+        ("POST", "/api/sync"): sync,
         ("GET", "/api/status"): status,
         ("GET", "/api/records"): records,
         ("GET", "/api/logs"): logs,
@@ -282,7 +304,8 @@ def main():
             if not fn:
                 return self._json(404, {"error": "not found"})
             try:
-                self._json(200, fn())
+                query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                self._json(200, fn(query))
             except Exception as exc:  # noqa: BLE001
                 self._json(500, {"error": str(exc)})
 

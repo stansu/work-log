@@ -571,11 +571,9 @@ def export_from_db(start, end, args):
     con.close()
 
 
-def cmd_sync(c, args):
-    """把某個月的打卡與工時抓下來存進本機資料庫。"""
-    start, end = month_bounds(args.month)
+def sync_month(c, start, end):
+    """把某個月的打卡與工時抓下來存進資料庫，回傳統計。"""
     con = db()
-
     rows = fetch_records(c, start, end)
     for r in rows:
         db_save_punch(con, r["date"], in_time=r.get("in"), out_time=r.get("out"),
@@ -586,40 +584,81 @@ def cmd_sync(c, args):
     for d, rs in days:
         db_save_worklog(con, d, rs)
 
-    n_hours = con.execute("SELECT COUNT(*) FROM worklog WHERE date BETWEEN ? AND ?", (start, end)).fetchone()[0]
+    n_work = con.execute("SELECT COUNT(*) FROM worklog WHERE date BETWEEN ? AND ?", (start, end)).fetchone()[0]
     total = con.execute("SELECT COALESCE(SUM(hours),0) FROM worklog WHERE date BETWEEN ? AND ?",
                         (start, end)).fetchone()[0]
+    n_punch = con.execute("SELECT COUNT(*) FROM punch WHERE date BETWEEN ? AND ?", (start, end)).fetchone()[0]
     con.close()
-    print(f"✔ {start} ~ {end}：打卡 {len(rows)} 天、工時 {n_hours} 筆（{total:g} h）")
-    print(f"  資料庫：{db_path()}")
+    return {"start": start, "end": end, "punch": n_punch, "worklog": n_work, "total": round(float(total), 2)}
 
 
-def cmd_history(c, args):
-    """從本機資料庫讀，不用登入、不用連線。"""
-    start, end = month_bounds(args.month)
+def read_history(start, end):
+    """從資料庫組出某個月的紀錄。"""
     con = db()
     punch = {r["date"]: r for r in con.execute(
         "SELECT * FROM punch WHERE date BETWEEN ? AND ? ORDER BY date", (start, end))}
     work = {}
-    for r in con.execute("SELECT * FROM worklog WHERE date BETWEEN ? AND ? ORDER BY date", (start, end)):
-        work.setdefault(r["date"], []).append(r)
+    for r in con.execute("SELECT * FROM worklog WHERE date BETWEEN ? AND ? ORDER BY date, id", (start, end)):
+        work.setdefault(r["date"], []).append(dict(r))
 
-    if not punch and not work:
-        con.close()
+    days = []
+    for date in sorted(set(punch) | set(work)):
+        p = punch.get(date)
+        rows = work.get(date, [])
+        days.append({
+            "date": date,
+            "in": (p["in_time"] if p else "") or "",
+            "out": (p["out_time"] if p else "") or "",
+            "status": (p["status"] if p else "") or "",
+            "hours": round(sum(r["hours"] for r in rows), 2),
+            "count": len(rows),
+            "projects": [{
+                "project_no": r["project_no"],
+                "project_name": r["project_name"] or "",
+                "work": r["work"] or "",
+                "hours": r["hours"],
+            } for r in rows],
+        })
+
+    by_project = {}
+    for rows in work.values():
+        for r in rows:
+            key = r["project_no"]
+            cur = by_project.setdefault(key, {
+                "project_no": key, "project_name": r["project_name"] or "", "hours": 0.0, "count": 0,
+            })
+            cur["hours"] = round(cur["hours"] + r["hours"], 2)
+            cur["count"] += 1
+
+    con.close()
+    return {
+        "start": start,
+        "end": end,
+        "days": days,
+        "total": round(sum(d["hours"] for d in days), 2),
+        "projects": sorted(by_project.values(), key=lambda x: x["hours"], reverse=True),
+    }
+
+
+def cmd_sync(c, args):
+    start, end = month_bounds(args.month)
+    r = sync_month(c, start, end)
+    print(f"✔ {r['start']} ~ {r['end']}：打卡 {r['punch']} 天、工時 {r['worklog']} 筆（{r['total']:g} h）")
+    print(f"  資料庫：{db_path()}")
+
+
+def cmd_history(c, args):
+    start, end = month_bounds(args.month)
+    h = read_history(start, end)
+
+    if not h["days"]:
         print(f"資料庫沒有 {start} ~ {end} 的資料。先跑：python3 tools/wl.py sync --month {start[:7]}")
         return
 
-    total = 0.0
     print("日期        上班    下班    工時   備註")
-    for date in sorted(set(punch) | set(work)):
-        p = punch.get(date)
-        hrs = sum(r["hours"] for r in work.get(date, []))
-        total += hrs
-        print(f"{date}  {(p['in_time'] if p and p['in_time'] else '—'):<6}  "
-              f"{(p['out_time'] if p and p['out_time'] else '—'):<6}  {hrs:>5.2f}  "
-              f"{(p['status'] if p else '') or ''}")
-    con.close()
-    print(f"\n合計 {total:.2f} h")
+    for d in h["days"]:
+        print(f"{d['date']}  {(d['in'] or '—'):<6}  {(d['out'] or '—'):<6}  {d['hours']:>5.2f}  {d['status']}")
+    print(f"\n合計 {h['total']:.2f} h")
 
 
 def cmd_db(c, args):
