@@ -63,6 +63,11 @@
     position: absolute; inset: 0 auto 0 0; width: 0; background: rgba(0,0,0,.22);
   }
   .punch .lbl { position: relative; }
+  .punch .count {
+    position: relative; display: block; margin-top: 3px; font-size: 12px;
+    font-weight: 500; opacity: .9; font-variant-numeric: tabular-nums; letter-spacing: .02em;
+  }
+  .punch .count.due { font-weight: 700; }
   .punch.holding { background: var(--accent-dark); }
   .hint { text-align: center; color: var(--muted); font-size: 12.5px; margin-bottom: 18px; }
 
@@ -190,7 +195,7 @@
 
   <div class="acts">
     <button class="punch" id="btn-in"><span class="fill"></span><span class="lbl">上班打卡</span></button>
-    <button class="punch" id="btn-out"><span class="fill"></span><span class="lbl">下班打卡</span></button>
+    <button class="punch" id="btn-out"><span class="fill"></span><span class="lbl">下班打卡</span><span class="count" id="out-count"></span></button>
   </div>
   <div class="hint">按住 1.2 秒才會送出（防誤觸）</div>
 
@@ -277,12 +282,40 @@ function hhmmss(ms) {
 /* ---------------- 打卡狀態 ---------------- */
 
 const btnIn = $('btn-in'), btnOut = $('btn-out');
+let outTarget = null;   // "17:33" —— 由伺服器依工時規則算好
+
+function updateCountdown() {
+  const el = $('out-count');
+  if (!el) return;
+  if (!outTarget) { el.textContent = ''; el.classList.remove('due'); return; }
+
+  const [h, m] = outTarget.split(':').map(Number);
+  const end = new Date();
+  end.setHours(h, m, 0, 0);
+  const ms = end - Date.now();
+
+  if (ms <= 0) {
+    el.textContent = '可以下班了';
+    el.classList.add('due');
+    return;
+  }
+  el.classList.remove('due');
+  const total = Math.floor(ms / 1000);
+  const hh = Math.floor(total / 3600);
+  const mm = p2(Math.floor(total / 60) % 60);
+  const ss = p2(total % 60);
+  el.textContent = `${outTarget} · 還有 ${hh}:${mm}:${ss}`;
+}
 
 function setPunchState(s) {
   btnIn.disabled = !!s.in;
   btnOut.disabled = !!s.out || !s.in;
   btnIn.querySelector('.lbl').textContent = s.in ? '已打上班卡' : '上班打卡';
   btnOut.querySelector('.lbl').textContent = s.out ? '已打下班卡' : '下班打卡';
+
+  // 打完上班卡、還沒下班 → 一直倒數到預計下班時間
+  outTarget = (!s.out && s.in && s.outTarget) ? s.outTarget : null;
+  updateCountdown();
 }
 
 async function loadStatus() {
@@ -763,6 +796,7 @@ async function refresh() {
 }
 
 tick(); setInterval(tick, 1000);
+setInterval(updateCountdown, 1000);
 loadProjectLists();
 renderTimer();
 refresh();

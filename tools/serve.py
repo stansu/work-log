@@ -12,6 +12,7 @@
 """
 
 import argparse
+import datetime as dt
 import json
 import os
 import sys
@@ -23,8 +24,8 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from wl import (Client, UA, db, db_save_punch, db_save_worklog,  # noqa: E402
-                fmt_ts, load_config, today)
+from wl import (Client, UA, compute_out, db, db_save_punch,  # noqa: E402
+                db_save_worklog, fmt_ts, load_config, today)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOURS_TTL = 300  # 秒
@@ -122,13 +123,21 @@ def month_data(api):
     return data
 
 
-def make_routes(api, ui_html, app_origin):
+def make_routes(api, ui_html, app_origin, cfg):
     def status():
         d = today()
         s = api.get(f"/check/status?date={d}")
-        s["in"] = fmt_ts(s.get("in"))
-        s["out"] = fmt_ts(s.get("out"))
-        return {"date": d, **s}
+        in_time = fmt_ts(s.get("in"))
+        out_time = fmt_ts(s.get("out"))
+        resp = {"date": d, **s, "in": in_time, "out": out_time}
+        # 已上班、還沒下班 → 告訴前端該倒數到幾點（規則只在 compute_out 一處）
+        if in_time and not out_time:
+            try:
+                target = compute_out(in_time, cfg, dt.date.fromisoformat(d))
+                resp["outTarget"] = target.strftime("%H:%M")
+            except Exception:  # noqa: BLE001
+                pass
+        return resp
 
     def records():
         t = today()
@@ -245,7 +254,7 @@ def main():
     with open(os.path.join(HERE, "ui.html"), encoding="utf-8") as f:
         ui_html = f.read().replace("{{APP_ORIGIN}}", client.cfg["appOrigin"].rstrip("/"))
 
-    routes = make_routes(api, ui_html, client.cfg["appOrigin"])
+    routes = make_routes(api, ui_html, client.cfg["appOrigin"], client.cfg)
 
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
