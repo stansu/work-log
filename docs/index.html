@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>打卡小工具 — 差勤系統</title>
-<meta name="description" content="把出勤打卡與工時回報變成一顆按鈕。本機執行，帳密不出家門。">
+<meta name="description" content="把出勤打卡與工時回報變成一顆按鈕。裝成書籤就能用，不會碰你的密碼。">
 <style>
   :root {
     --bg: #f5f6f8; --card: #fff; --ink: #1b2330; --muted: #6b7684; --line: #e3e7ec;
@@ -94,17 +94,16 @@
 
   <header>
     <h1>打卡小工具</h1>
-    <p class="lede">公司差勤系統的出勤打卡與工時回報，變成一顆按鈕。<br>兩種用法：<b>裝成書籤</b>（不用安裝任何東西）或<b>本機小程式</b>（有指令列、可排程）。</p>
+    <p class="lede">公司差勤系統的出勤打卡與工時回報，變成一顆按鈕。<br>不用安裝任何東西，裝成書籤就能用。</p>
     <div class="tags">
-      <span class="tag">Node.js</span>
-      <span class="tag">零依賴</span>
-      <span class="tag">本機執行</span>
+      <span class="tag">免安裝</span>
+      <span class="tag">書籤</span>
       <span class="tag">MIT</span>
     </div>
   </header>
 
   <img class="shot" src="screenshot.png" alt="打卡介面">
-  <div class="shot-cap">本機網頁介面 · <a href="screenshot-open.png">展開後的樣子</a></div>
+  <div class="shot-cap">介面 · <a href="screenshot-open.png">展開後的樣子</a></div>
 
   <h2>功能</h2>
   <div class="card">
@@ -117,9 +116,9 @@
     </ul>
   </div>
 
-  <h2>用法一：裝成書籤（推薦）</h2>
+  <h2>安裝</h2>
   <div class="card">
-    <p>不用安裝 Node、不用下載任何東西。把下面這顆按鈕拖到書籤列就好。</p>
+    <p>不用安裝、不用下載任何東西。把下面這顆按鈕拖到書籤列就好。</p>
 
     <p style="text-align:center;margin:22px 0">
       <a id="bm" class="bm" href="#" draggable="true">⏱ 打卡小工具</a>
@@ -170,32 +169,6 @@
       用的是瀏覽器現成的登入狀態，從頭到尾沒有輸入、也沒有儲存帳密。程式碼全部公開在這個 repo 裡。</p>
   </div>
 
-  <h2>用法二：本機版</h2>
-  <div class="card">
-    <ol class="steps">
-      <li>
-        <b>下載</b>
-        在 GitHub 上按 <em>Code → Download ZIP</em>，解壓縮到你想放的位置。
-      </li>
-      <li>
-        <b>填帳密</b>
-        在資料夾裡建一個 <code>config.json</code>：
-        <pre><code>{
-  "username": "你的帳號",
-  "password": "你的密碼",
-  "inLocation": "rh",
-  "outLocation": "rh"
-}</code></pre>
-      </li>
-      <li>
-        <b>啟動</b>
-        <pre><code>node wl.js serve</code></pre>
-        打開 <code>http://127.0.0.1:8787</code> 就會看到上面的畫面。
-      </li>
-    </ol>
-    <p class="muted" style="margin-top:18px;margin-bottom:0">需要 Node.js 18 以上。沒有安裝任何套件，不用 <code>npm install</code>。</p>
-  </div>
-
   <h2>為什麼不能做一個「網址」給大家用</h2>
   <div class="card">
     <p>因為差勤系統有兩道鎖，任何放在 <code>github.io</code> 上的獨立靜態網頁都過不去：</p>
@@ -205,8 +178,8 @@
     </ul>
     <p>書籤版之所以可以，是因為它<b>不是</b>獨立的網頁，而是注入到差勤系統
       這一頁裡面執行 —— 同一個網域，那兩道鎖就不存在。<br>
-      本機版則是讓你自己電腦上的小程式去講話，瀏覽器只負責顯示。</p>
-    <p style="margin-bottom:0">兩條路都<b>不需要把密碼交給任何伺服器</b>。</p>
+
+    <p style="margin-bottom:0">整個過程<b>不需要把密碼交給任何伺服器</b>。</p>
   </div>
 
   <h2>注意</h2>

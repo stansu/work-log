@@ -1,7 +1,6 @@
 /**
  * 假的差勤系統 API，兩個用途：
  *   node dev/mock.js         → http://127.0.0.1:8790/      書籤版示範（面板浮在假頁面上）
- *   node dev/mock.js         → http://127.0.0.1:8790/ui    本機版介面（資料同樣是假的）
  *
  * 加 ?drive=1 會自動跑一遍「選專案 → 計時 → 寫入工時」。
  * 專案名稱全部是虛構的，不要換成真實客戶。
@@ -11,7 +10,6 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const panel = fs.readFileSync(path.join(__dirname, '..', 'docs', 'wl-panel.js'), 'utf8');
-const localUI = fs.readFileSync(path.join(__dirname, '..', 'ui.html'), 'utf8');
 
 const PROJECTS = [
   { project_no: '202604077', project_name: '北灣商場一期', accounting_no: 'B27005G' },
@@ -98,72 +96,6 @@ ${u.searchParams.has('drive') ? DRIVE : ''}
   if (p === '/wl-panel.js') {
     res.writeHead(200, { 'content-type': 'application/javascript; charset=utf-8' });
     return res.end(panel);
-  }
-
-  // ---- 本機版介面（資料走假 API）----
-  if (p === '/ui') {
-    let h = localUI;
-    if (u.searchParams.has('open')) {
-      h = h.replace('<details id="hours-card">', '<details id="hours-card" open>')
-           .replace('<details id="records-card">', '<details id="records-card" open>');
-    }
-    if (!u.searchParams.has('theme')) {
-      h = h.replace('<script>\nconst $ = id', `<script>localStorage.removeItem('wl_theme_v1');</script>\n<script>\nconst $ = id`);
-    }
-    if (!u.searchParams.has('run')) {
-      h = h.replace('<script>\nconst $ = id', `<script>localStorage.removeItem('wl_timer_v1');</script>\n<script>\nconst $ = id`);
-    }
-    if (u.searchParams.has('run')) {
-      const t = { no: '202604077', name: '北灣商場一期', acc: 'B27005G', work: '現場施工', start: Date.now() - 2 * 3600e3 - 23 * 60e3 };
-      h = h.replace('<script>\nconst $ = id', `<script>localStorage.setItem('wl_timer_v1', ${JSON.stringify(JSON.stringify(t))});</script>\n<script>\nconst $ = id`);
-    }
-    if (u.searchParams.has('theme')) {
-      const theme = { mode: u.searchParams.get('theme'), accent: u.searchParams.get('accent') || '#1e5bb8', accent2: u.searchParams.get('accent2') || '#1a7f4b' };
-      h = h.replace('<script>\nconst $ = id', `<script>localStorage.setItem('wl_theme_v1', ${JSON.stringify(JSON.stringify(theme))});</script>\n<script>\nconst $ = id`);
-    }
-    if (u.searchParams.get('q')) {
-      const q = u.searchParams.get('q');
-      h = h.replace('</body>', `<script>setTimeout(() => {
-        const i = document.getElementById('t-search');
-        if (i) i.value = ${JSON.stringify(q)};
-        query = ${JSON.stringify(q)}; optsOpen = true; renderOpts();
-      }, 1600);</script></body>`);
-    }
-    if (u.searchParams.has('sheet')) {
-      h = h.replace('</body>', `<script>setTimeout(() => document.getElementById('gear').click(), 900);</script></body>`);
-    }
-    h = h.replace('</body>', '<img src="/slow.png" style="display:none"></body>');
-    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-    return res.end(h);
-  }
-
-  // ---- 假 API：本機版 (/api/*) ----
-  if (p === '/api/status') return json(res, Object.assign({ date: u.searchParams.get('date') || new Date().toISOString().slice(0, 10) }, status()));
-  if (p === '/api/projects') return json(res, PROJECTS);
-  if (p === '/api/overview') {
-    return json(res, [
-      { name: '當年度剩餘特休', count: 192, unit: '小時', deadline: '2027/08/24' },
-      { name: '上年度剩餘特休', count: 48, unit: '小時', deadline: '2027/08/24' },
-      { key: 'sign_off', name: '待簽核申請單', count: 0, unit: '張' },
-    ]);
-  }
-  if (p === '/api/logs') return json(res, { records: logFor(u.searchParams.get('date') || '') });
-  if (p === '/api/records') {
-    return json(res, { records: DAYS.slice().reverse().map(d => ({ date: d, in: '08:5' + (d.slice(-1) % 6), out: '18:3' + (d.slice(-1) % 6), punch_status: '' })) });
-  }
-  if (p === '/api/hours') {
-    const days = DAYS.map(d => {
-      const rows = logFor(d);
-      return { date: d, hours: rows.reduce((s, r) => s + r.hours, 0), count: rows.length };
-    });
-    const total = Math.round(days.reduce((s, d) => s + d.hours, 0) * 100) / 100;
-    const used = new Map();
-    DAYS.forEach(d => logFor(d).forEach(r => {
-      const cur = used.get(r.project_no) || { project_no: r.project_no, project_name: r.project_name, accounting_no: r.accounting_no, lastUsed: d, uses: 0, hours: 0 };
-      cur.lastUsed = d; cur.uses++; cur.hours += r.hours;
-      used.set(r.project_no, cur);
-    }));
-    return json(res, { days, total, projects: [...used.values()].sort((a, b) => b.lastUsed.localeCompare(a.lastUsed)) });
   }
 
   // ---- 假 API：書籤版 (/check/*) ----

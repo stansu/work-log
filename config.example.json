@@ -1,9 +1,0 @@
-{
-  "username": "你的帳號",
-  "password": "你的密碼",
-  "ssoOrigin": "https://sso.example.com",
-  "appOrigin": "https://app.example.com",
-  "loginPath": "/login",
-  "inLocation": "",
-  "outLocation": ""
-}
