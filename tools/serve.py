@@ -26,7 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from wl import (Client, UA, compute_out, db, db_save_punch,  # noqa: E402
                 db_save_worklog, fmt_ts, load_config, month_bounds,
-                read_history, sync_month, today)
+                read_history, sync_month, sync_range, today)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOURS_TTL = 300  # 秒
@@ -166,14 +166,30 @@ def make_routes(api, ui_html, app_origin, cfg):
         return api.get("/check/overview")
 
     def history(query):
-        month = query.get("month", [None])[0] if query else None
-        start, end = month_bounds(month)
+        query = query or {}
+        month = query.get("month", [None])[0]
+        frm = query.get("from", [None])[0]
+        to = query.get("to", [None])[0]
+
+        if month:
+            start, end = month_bounds(month)
+        elif frm or to:
+            start = frm or "2000-01-01"
+            end = to or today()
+        else:
+            # 沒給範圍 = 全部
+            start, end = "2000-01-01", today()
         return read_history(start, end)
 
     def sync(body):
-        month = (body or {}).get("month")
-        start, end = month_bounds(month)
-        stats = sync_month(api, start, end)
+        body = body or {}
+        if body.get("from") or body.get("to"):
+            start = body.get("from") or "2000-01-01"
+            end = body.get("to") or today()
+            stats = sync_range(api, start, end)
+        else:
+            start, end = month_bounds(body.get("month"))
+            stats = sync_month(api, start, end)
         with _lock:
             _cache["data"] = None
         return stats

@@ -94,7 +94,14 @@
   details[open] summary { border-bottom: 1px solid var(--line); }
   .body { padding: 6px 18px 14px; }
   .bar { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
-  .bar input { flex: 1; }
+  .bar input { flex: 1; min-width: 0; }
+  .bar .dash { color: var(--muted); }
+  .chips { display: flex; gap: 6px; margin-bottom: 10px; }
+  .chips button {
+    flex: 1; font: inherit; font-size: 13px; padding: 7px; border-radius: 8px;
+    border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer;
+  }
+  .chips button:hover { border-color: var(--accent); color: var(--accent); }
   .bar .btn { flex: 0 0 auto; padding: 9px 14px; font-size: 13px; }
   .total { display: flex; justify-content: space-between; padding-top: 8px; margin-top: 6px; border-top: 1px solid var(--line); font-weight: 700; }
 
@@ -105,7 +112,7 @@
   .timer-run .st { color: var(--muted); font-size: 12.5px; }
   .field { margin-bottom: 10px; }
   .field label { display: block; font-size: 12.5px; color: var(--muted); margin-bottom: 5px; }
-  select, input[type="text"], input[type="number"], input[type="month"] {
+  select, input[type="text"], input[type="number"], input[type="month"], input[type="date"] {
     width: 100%; font: inherit; font-size: 14px; padding: 10px 12px; border-radius: 10px;
     border: 1px solid var(--line); background: var(--bg); color: var(--ink);
   }
@@ -270,8 +277,15 @@
   <div id="view-records" hidden>
     <div class="card">
       <div class="bar">
-        <input type="month" id="hist-month">
+        <input type="date" id="hist-from">
+        <span class="dash">~</span>
+        <input type="date" id="hist-to">
         <button class="btn" id="hist-sync">同步</button>
+      </div>
+      <div class="chips">
+        <button data-range="month">本月</button>
+        <button data-range="year">今年</button>
+        <button data-range="all">全部</button>
       </div>
 
       <div class="seg" id="rec-mode">
@@ -869,6 +883,7 @@ const ITEM_COLS = [
 ];
 
 let histData = null;
+let showYear = false;
 let recMode = 'day';
 let recSort = { key: 'date', dir: 1 };
 const hiddenCols = new Set();
@@ -922,7 +937,7 @@ function renderRecTable() {
   } else {
     body.innerHTML = rows.map(r => `<tr>${list.map(c => {
       let v = r[c.k];
-      if (c.k === 'date') v = String(v).slice(5);
+      if (c.k === 'date') v = showYear ? String(v) : String(v).slice(5);
       if (v === null || v === undefined || v === '') v = '—';
       if (c.k === 'hours') v = v + ' h';
       return `<td class="${c.num ? 'n' : ''} ${c.muted ? 'muted' : ''}">${esc(v)}</td>`;
@@ -955,10 +970,18 @@ function renderColPicks() {
   $('cols-hint').textContent = `· ${shown}/${curCols().length}`;
 }
 
+function histRange() {
+  return { from: $('hist-from').value || '', to: $('hist-to').value || '' };
+}
+
 async function loadHistory() {
-  const month = $('hist-month').value || today.slice(0, 7);
+  const { from, to } = histRange();
+  const qs = new URLSearchParams();
+  if (from) qs.set('from', from);
+  if (to) qs.set('to', to);
+
   try {
-    histData = await getJSON('/api/history?month=' + encodeURIComponent(month));
+    histData = await getJSON('/api/history?' + qs.toString());
   } catch (e) {
     histData = null;
     $('rec-body').innerHTML = `<tr><td class="muted">${esc(e.message)}</td></tr>`;
@@ -966,37 +989,58 @@ async function loadHistory() {
   }
 
   if (!histData.days.length) {
-    $('rec-body').innerHTML = `<tr><td class="muted">本機沒有 ${month} 的資料，按「同步」抓下來</td></tr>`;
+    const label = from || to ? `${from || '最早'} ~ ${to || '今天'}` : '這個區間';
+    $('rec-body').innerHTML = `<tr><td class="muted">本機沒有 ${label} 的資料，按「同步」抓下來</td></tr>`;
     $('rec-count').textContent = '—';
     $('rec-total').textContent = '—';
     $('hist-projects').textContent = '—';
     return;
   }
 
+  showYear = String(histData.start).slice(0, 4) !== String(histData.end).slice(0, 4);
   renderRecTable();
   renderColPicks();
 
   const projects = histData.projects || [];
+  const top = projects.slice(0, 12);
   $('hist-projects').innerHTML = projects.length
-    ? projects.map(p => `<div class="row">
+    ? top.map(p => `<div class="row">
           <span>${esc(p.project_name || p.project_no)}<span class="sub"> · ${p.count} 筆</span></span>
           <span class="v">${p.hours} h</span>
         </div>`).join('')
+      + (projects.length > top.length
+          ? `<div class="row"><span class="muted">其餘 ${projects.length - top.length} 個專案…</span><span></span></div>`
+          : '')
     : '—';
 }
 
 async function syncMonth() {
   const btn = $('hist-sync');
-  const month = $('hist-month').value || today.slice(0, 7);
+  const { from, to } = histRange();
+
+  // 範圍太大時同步會跑很久，導去指令列
+  if (!from && !to) {
+    toast('「全部」同步請用指令列：python3 tools/wl.py sync --all', true);
+    return;
+  }
+  if (from && to) {
+    const days = (new Date(to) - new Date(from)) / 86400000;
+    if (days > 120) {
+      toast('範圍太大，請用指令列：python3 tools/wl.py sync --from ' + from, true);
+      return;
+    }
+  }
+
   btn.disabled = true;
   btn.textContent = '同步中…';
   try {
+    const body = from || to ? { from, to } : { month: new Date().toISOString().slice(0, 7) };
     const r = await getJSON('/api/sync', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ month }),
+      body: JSON.stringify(body),
     });
-    toast(`✔ ${month}：打卡 ${r.punch} 天、工時 ${r.worklog} 筆`);
+    toast(`✔ 打卡 ${r.punch} 天、工時 ${r.worklog} 筆`);
     await loadHistory();
     loadHours().catch(() => {});
   } catch (e) {
@@ -1006,6 +1050,28 @@ async function syncMonth() {
     btn.textContent = '同步';
   }
 }
+
+function setRange(kind) {
+  const now = new Date();
+  const pad = n => String(n).padStart(2, '0');
+  const iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+  if (kind === 'all') {
+    $('hist-from').value = '';
+    $('hist-to').value = '';
+  } else if (kind === 'year') {
+    $('hist-from').value = `${now.getFullYear()}-01-01`;
+    $('hist-to').value = iso(now);
+  } else {
+    $('hist-from').value = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-01`;
+    $('hist-to').value = iso(now);
+  }
+  loadHistory().catch(() => {});
+}
+
+document.querySelectorAll('.chips button').forEach(b => {
+  b.onclick = () => setRange(b.dataset.range);
+});
 
 function setView(view) {
   document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.view === view));
@@ -1030,7 +1096,8 @@ document.querySelectorAll('#rec-mode button').forEach(b => {
 });
 
 $('hist-sync').onclick = syncMonth;
-$('hist-month').addEventListener('change', () => loadHistory().catch(() => {}));
+$('hist-from').addEventListener('change', () => loadHistory().catch(() => {}));
+$('hist-to').addEventListener('change', () => loadHistory().catch(() => {}));
 
 /* ---------------- 啟動 ---------------- */
 
@@ -1047,7 +1114,7 @@ async function refresh() {
   loadOverview().catch(() => {});
 }
 
-$('hist-month').value = new Date().toISOString().slice(0, 7);
+setRange('month');
 
 tick(); setInterval(tick, 1000);
 setInterval(updateCountdown, 1000);
