@@ -661,29 +661,31 @@ def read_history(start, end):
     }
 
 
-def sync_all(c):
-    """把系統裡看得到的資料全部抓下來。
+def sync_range(c, start=None, end=None):
+    """把指定區間的打卡與工時抓下來。
 
-    打卡一次就回傳全部；工時得一天一天抓（系統沒給區間查詢），所以會慢。
+    start 不給就盡量往前抓。打卡一次就回傳整個區間；工時得一天一天抓，
+    所以範圍越大越慢（全部約 5 分鐘）。
     """
+    end = end or today()
     con = db()
 
     # 一次抓很多年會回傳幾 MB、要 20–30 秒；範圍拉太前面伺服器會直接 500，
     # 所以從近的往回試，第一個成功的就用（回傳區間本來就會往前後各延伸約兩個月）。
     rec = None
-    for start in ("2015-01-01", "2019-01-01", "2022-01-01", "2025-01-01"):
+    for st in ([start] if start else ["2015-01-01", "2019-01-01", "2022-01-01", "2025-01-01"]):
         try:
-            rec = c.api(f"/check/records?start={start}&end={today()}", timeout=180)
+            rec = c.api(f"/check/records?start={st}&end={end}", timeout=180)
             break
         except SystemExit:
-            print(f"  從 {start} 抓不到（伺服器回錯誤），換下一個範圍", flush=True)
+            print(f"  從 {st} 抓不到（伺服器回錯誤），換下一個範圍", flush=True)
     if rec is None:
         die("打卡紀錄抓不到，請稍後再試")
 
     # 系統會替「很久以前」的每個上班日產生空白列，只留真的有打卡或請假的
     rows = [
         r for r in rec.get("records", [])
-        if r["date"] <= today()
+        if r["date"] <= end and (not start or r["date"] >= start)
         and (r.get("in") or r.get("out") or (r.get("punch_status") or "") not in ("", "缺勤"))
     ]
     now = int(time.time())
@@ -696,8 +698,10 @@ def sync_all(c):
     con.commit()
     print(f"  打卡 {len(rows)} 天", flush=True)
 
-    ov = c.api(f"/check/breakdown/overview?start=2000-01-01&end={today()}", timeout=180)
-    dates = sorted({r["date"] for r in ov.get("records", []) if r["date"] <= today()})
+    ov_start = start or "2000-01-01"
+    ov = c.api(f"/check/breakdown/overview?start={ov_start}&end={end}", timeout=180)
+    dates = sorted({r["date"] for r in ov.get("records", [])
+                    if r["date"] <= end and (not start or r["date"] >= start)})
     print(f"  工時 {len(dates)} 天，抓取中…", flush=True)
 
     done = 0
@@ -725,9 +729,11 @@ def sync_all(c):
 
 
 def cmd_sync(c, args):
-    if args.all:
-        print("同步全部資料…", flush=True)
-        r = sync_all(c)
+    if args.all or args.from_date:
+        start = args.from_date
+        label = f"{start} ~ {args.to or today()}" if start else "全部"
+        print(f"同步 {label}…", flush=True)
+        r = sync_range(c, start, args.to)
         print(f"✔ 完成：打卡 {r['punch']} 天、工時 {r['worklog']} 筆（累計 {r['total']:g} h）")
         print(f"  資料庫：{db_path()}")
         return
@@ -942,6 +948,8 @@ def main():
     sy = sub.add_parser("sync", help="把資料抓進本機資料庫")
     sy.add_argument("--month")
     sy.add_argument("--all", action="store_true", help="全部歷史資料（會跑幾分鐘）")
+    sy.add_argument("--from", dest="from_date", metavar="YYYY-MM-DD", help="從這一天開始同步")
+    sy.add_argument("--to", metavar="YYYY-MM-DD", help="同步到這一天（預設今天）")
 
     hi = sub.add_parser("history", help="查本機資料庫（不用登入）")
     hi.add_argument("--month")

@@ -283,7 +283,9 @@ screenshot*.png  README 用的截圖
 ## 同步歷史資料
 
 ```bash
-python3 tools/wl.py sync --all      # 全部抓一次（幾分鐘）
+python3 tools/wl.py sync --all                    # 全部抓一次（幾分鐘）
+python3 tools/wl.py sync --from 2022-03-01        # 指定起日
+python3 tools/wl.py sync --from 2026-01-01 --to 2026-06-30
 python3 tools/wl.py sync --month 2026-10
 ```
 
