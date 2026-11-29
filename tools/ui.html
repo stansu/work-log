@@ -31,6 +31,7 @@
     }
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   body {
     margin: 0; background: var(--bg); color: var(--ink);
     font: 16px/1.55 -apple-system, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
@@ -286,6 +287,11 @@
         <button data-range="month">本月</button>
         <button data-range="year">今年</button>
         <button data-range="all">全部</button>
+      </div>
+
+      <div class="bar" style="margin-bottom:10px">
+        <button class="btn" id="dl-csv">匯出 CSV</button>
+        <button class="btn" id="dl-db">備份資料庫</button>
       </div>
 
       <div class="seg" id="rec-mode">
@@ -1070,6 +1076,34 @@ async function loadHistory() {
           : '')
     : '—';
 }
+
+
+/* ---------------- 匯出 / 備份 ---------------- */
+
+function download(url) {
+  const a = document.createElement('a');
+  a.href = url;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => a.remove(), 1000);
+}
+
+$('dl-csv').onclick = () => {
+  const { from, to } = histRange();
+  const qs = new URLSearchParams();
+  if (from) qs.set('from', from);
+  if (to) qs.set('to', to);
+
+  // 兩份檔案（打卡、工時），間隔一下避免被瀏覽器擋
+  download('/api/export?type=punch&' + qs.toString());
+  setTimeout(() => download('/api/export?type=hours&' + qs.toString()), 700);
+  toast('正在下載打卡與工時 CSV');
+};
+
+$('dl-db').onclick = () => {
+  download('/api/backup');
+  toast('正在下載資料庫備份');
+};
 
 async function syncMonth() {
   const btn = $('hist-sync');

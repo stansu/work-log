@@ -28,6 +28,7 @@
 import argparse
 import csv
 import datetime as dt
+import io
 import json
 import os
 import re
@@ -782,6 +783,46 @@ def cmd_db(c, args):
 
 def _cell_width(text):
     return sum(2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in str(text))
+
+
+def csv_text(kind, start, end):
+    """回傳 CSV 字串（含 BOM，Excel 開不會亂碼）。"""
+    con = db()
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\n")
+
+    if kind == "hours":
+        w.writerow(["date", "project_no", "project_name", "accounting_no", "work", "hours"])
+        for r in con.execute(
+                "SELECT * FROM worklog WHERE date BETWEEN ? AND ? ORDER BY date, id", (start, end)):
+            w.writerow([r["date"], r["project_no"], r["project_name"] or "",
+                        r["accounting_no"] or "", r["work"] or "", r["hours"]])
+    else:
+        w.writerow(["date", "in", "out", "status"])
+        for r in con.execute(
+                "SELECT * FROM punch WHERE date BETWEEN ? AND ? ORDER BY date", (start, end)):
+            w.writerow([r["date"], r["in_time"] or "", r["out_time"] or "", r["status"] or ""])
+
+    con.close()
+    return "\ufeff" + buf.getvalue()
+
+
+def backup_bytes():
+    """整份資料庫的位元組，用來備份。"""
+    path = db_path()
+    con = sqlite3.connect(path)
+    try:
+        return con.serialize()
+    except AttributeError:
+        # 舊版 Python 沒有 serialize()，直接讀檔
+        con.close()
+        with open(path, "rb") as f:
+            return f.read()
+    finally:
+        try:
+            con.close()
+        except sqlite3.Error:
+            pass
 
 
 def cmd_prune(args):
