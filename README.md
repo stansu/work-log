@@ -160,6 +160,45 @@ python3 tools/wl.py export --from-db --month 2026-11 --out ./export
 `history` 完全離線，所以系統連不上、或你放假想查資料都還在。
 打卡、匯入工時、網頁介面操作，都會順手寫進資料庫，不用特別記得 sync。
 
+### 自己下 SQL
+
+不用裝 `sqlite3` 命令列工具，內建就有：
+
+```bash
+python3 tools/wl.py query "SELECT date, in_time, out_time FROM punch ORDER BY date DESC LIMIT 5"
+```
+
+會排版成表格（中文對齊有處理），只接受 `SELECT`／`WITH`／`PRAGMA`，不會誤改資料。
+
+幾個常用的：
+
+```sql
+-- 每月總時數
+SELECT substr(date,1,7) AS 月份, COUNT(DISTINCT date) AS 天數, SUM(hours) AS 時數
+FROM worklog GROUP BY 1 ORDER BY 1;
+
+-- 每個專案累計
+SELECT project_no AS 專案, project_name AS 名稱, COUNT(*) AS 筆數, SUM(hours) AS 時數
+FROM worklog GROUP BY 1,2 ORDER BY 時數 DESC;
+
+-- 有上班沒下班的日子
+SELECT date FROM punch WHERE in_time IS NOT NULL AND out_time IS NULL;
+
+-- 最晚下班的前 5 天
+SELECT date, out_time FROM punch WHERE out_time IS NOT NULL ORDER BY out_time DESC LIMIT 5;
+
+-- 平均上班時間
+SELECT ROUND(AVG(strftime('%s', '1970-01-01 ' || in_time) % 86400) / 60) AS 平均分鐘
+FROM punch WHERE in_time IS NOT NULL;
+```
+
+資料表只有兩張：
+
+| 表 | 欄位 |
+|---|---|
+| `punch` | `date`, `in_time`, `out_time`, `in_place`, `out_place`, `status` |
+| `worklog` | `id`, `date`, `project_no`, `project_name`, `accounting_no`, `work`, `hours` |
+
 資料庫位置：`~/.local/share/work-log/wl.sqlite3`
 （家目錄不能寫時會放在程式旁邊的 `.wl.sqlite3`）
 

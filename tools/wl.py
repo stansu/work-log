@@ -34,6 +34,7 @@ import re
 import sqlite3
 import sys
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -632,6 +633,49 @@ def cmd_db(c, args):
     print(f"工時 {w['n']} 筆" + (f"（{w['a']} ~ {w['b']}）" if w["n"] else "") + f"，累計 {total:g} h")
 
 
+def _cell_width(text):
+    return sum(2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in str(text))
+
+
+def cmd_query(args):
+    """直接對本機資料庫跑 SELECT（不用登入、不用 sqlite3 命令列）。"""
+    sql = (args.sql or "").strip().rstrip(";")
+    if not sql:
+        die("要給一段 SQL")
+    if not sql.lower().startswith(("select", "with", "pragma")):
+        die("只接受 SELECT / WITH / PRAGMA（避免誤改資料）")
+
+    con = db()
+    try:
+        cur = con.execute(sql)
+    except sqlite3.Error as exc:
+        con.close()
+        die(f"SQL 錯誤：{exc}")
+
+    if cur.description is None:
+        con.close()
+        die("這段 SQL 沒有回傳資料")
+    cols = [d[0] for d in cur.description]
+    rows = cur.fetchmany(args.limit)
+    con.close()
+
+    if not rows:
+        print("（沒有資料）")
+        return
+
+    table = [cols] + [[("" if v is None else v) for v in r] for r in rows]
+    widths = [max(_cell_width(row[i]) for row in table) for i in range(len(cols))]
+
+    def line(cells):
+        return "  ".join(str(c) + " " * (widths[i] - _cell_width(c)) for i, c in enumerate(cells))
+
+    print(line(cols))
+    print("  ".join("-" * w for w in widths))
+    for r in table[1:]:
+        print(line(r))
+    print(f"\n{len(rows)} 列" + (f"（最多顯示 {args.limit} 列，用 --limit 調整）" if len(rows) == args.limit else ""))
+
+
 def cmd_export(c, args):
     start, end = month_bounds(args.month)
     if args.from_db:
@@ -773,6 +817,10 @@ def main():
 
     sub.add_parser("db", help="本機資料庫概況")
 
+    q = sub.add_parser("query", help="直接查本機資料庫（SQL）")
+    q.add_argument("sql", help="SELECT ... ")
+    q.add_argument("--limit", type=int, default=200)
+
     i = sub.add_parser("import", help="匯入工時回報 CSV")
     i.add_argument("--file", required=True)
     i.add_argument("--yes", action="store_true")
@@ -782,6 +830,9 @@ def main():
     if not args.cmd:
         p.print_help()
         sys.exit(1)
+
+    if args.cmd == "query":
+        return cmd_query(args)
 
     if args.cmd in ("history", "db") or (args.cmd == "export" and args.from_db):
         # 這幾個只讀本機資料庫，不需要連線
