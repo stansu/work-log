@@ -41,6 +41,48 @@
 
 書籤版之所以可行，就是因為它注入到系統頁面裡執行，同一個網域，兩道鎖都不存在。
 
+## 自動打卡（Python）
+
+書籤版要人點；想排程自動打卡就用這個。**只用 Python 標準函式庫，不需要 pip 安裝任何東西。**
+
+```bash
+python3 tools/wl.py status
+python3 tools/wl.py in --yes        # 給排程用
+python3 tools/wl.py out --yes
+```
+
+設定檔放在 `tools/` 上層或 `_local/`（格式見 `_local/config.example.json`）。
+第一次登入約 10 秒，之後會用快取的 session，約 2 秒。
+
+排程（Linux / macOS）：
+
+```cron
+0 8  * * 1-5 cd ~/work-log && python3 tools/wl.py in  --yes >> /tmp/wl.log 2>&1
+0 18 * * 1-5 cd ~/work-log && python3 tools/wl.py out --yes >> /tmp/wl.log 2>&1
+```
+
+Windows 就用內建的「工作排程器」，動作填 `python`、引數填 `tools\wl.py in --yes`。
+
+> 電腦要在那個時間是開著、連得上系統（需要 VPN 的話 VPN 也要通），否則不會成功。
+
+## 匯出 / 匯入
+
+```bash
+python3 tools/wl.py export --month 2026-11 --out ./export
+# → punch-2026-11.csv（打卡：日期/上班/下班/備註）
+# → hours-2026-11.csv（工時：日期/專案/階段/時數）
+
+python3 tools/wl.py import --file hours.csv --dry-run   # 先看會發生什麼
+python3 tools/wl.py import --file hours.csv --yes
+```
+
+| | 讀取 | 寫入 |
+|---|---|---|
+| 打卡紀錄 | ✅ | ❌ 只能走補打卡申請 |
+| 工時回報 | ✅ | ✅ **整天覆蓋** |
+
+匯入是「那一天的全部列一起換掉」，不是附加。所以 CSV 裡同一天要把所有列都列出來。
+
 ## 它打的 API
 
 | 動作 | API |

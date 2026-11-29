@@ -1,4 +1,6 @@
 config.json
 _local/
+_local/.cookies.txt
 shot/
 *.log
+.cookies.txt
