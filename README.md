@@ -304,6 +304,34 @@ bash deploy/install.sh     # 同時裝 wl-out.timer 與 wl-sync.timer
 
 `wl-sync.timer` 每天 20:00 把當月資料同步進資料庫。
 
+## Windows
+
+指令一樣，差別只在 Python 的執行檔叫 `py` 或 `python`，路徑用反斜線：
+
+```bat
+py tools\wl.py status
+py tools\wl.py in --yes
+py tools\serve.py
+```
+
+或直接雙擊 **`deploy\serve.bat`** —— 會自己找 `py` / `python`、切到 UTF-8、
+從正確的資料夾啟動。
+
+設定檔放 `%USERPROFILE%\.config\work-log\config.json`（或 `tools\` 旁邊）。
+資料庫在 `%USERPROFILE%\.local\share\work-log\wl.sqlite3`。
+
+**排程要用「工作排程器」**，`deploy/` 裡的 systemd 是 Linux 用的：
+
+| 工作 | 觸發 | 動作 |
+|---|---|---|
+| 自動下班 | 每天 08:00 開始，每 5 分鐘重複一次，持續 12 小時 | `py` + `C:\path\to\tools\wl.py auto-out` |
+| 每日同步 | 每天 20:00 | `py` + `C:\path\to\tools\wl.py sync` |
+
+「開始位置」要填專案資料夾（例如 `C:\path\to`），否則找不到 `config.json`。
+
+> 建立工作時勾「不論使用者是否登入都執行」會要求密碼；只勾「只在使用者登入時執行」
+> 就不用，但螢幕鎖定或登出就不會跑。
+
 ## 注意
 
 不是官方工具。使用前請先確認公司對自動化的規定。

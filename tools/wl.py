@@ -44,6 +44,13 @@ from http.cookiejar import MozillaCookieJar
 UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0 Safari/537.36")
 
+# Windows 的 cmd 預設不是 UTF-8，輸出中文到檔案時會炸；強制用 UTF-8
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+except (AttributeError, ValueError):
+    pass
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 SCHEMA = """
