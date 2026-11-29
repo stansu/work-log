@@ -90,6 +90,65 @@ python3 tools/serve.py        # → http://127.0.0.1:8787
 畫面就是上面那張圖，按鈕會即時反映狀態。
 一樣只綁 127.0.0.1，關掉終端機就結束。
 
+## 自動下班
+
+打完上班卡之後，不想再記得出門前要打下班卡：
+
+```bash
+python3 tools/wl.py auto-out            # 到點了才打，沒到就不動
+python3 tools/wl.py auto-out --dry-run  # 只看會做什麼
+```
+
+排程每 5 分鐘跑一次就好（不是動態排程，是靠狀態判斷，所以機器睡著、重開、
+晚點才醒，下次觸發都會補上）：
+
+```cron
+*/5 * * * * cd ~/work-log && python3 tools/wl.py auto-out >> /tmp/wl-out.log 2>&1
+```
+
+它會自己判斷：沒上班卡 → 不動；已打過 → 不動；還沒到時間 → 不動。
+超過下班時段（系統設定的 `out_end`，通常是 19:00）也不打卡，請改用補打卡申請。
+
+### 下班時間怎麼算
+
+午休不計入工時，而且**早到不算**（8 點才開始算）：
+
+| 上班打卡 | 下班時間 |
+|---|---|
+| 07:30（早到） | 17:30 |
+| 08:00 | 17:30 |
+| 08:45 | 18:15 |
+| 11:00 | 20:30（跨午休） |
+| 13:30 | 21:30 |
+
+規則可以在設定檔調：
+
+```json
+{
+  "workHours": 8,
+  "earliestIn": "08:00",
+  "lunchStart": "12:00",
+  "lunchEnd": "13:30"
+}
+```
+
+## 本機資料庫
+
+打卡與工時會存一份在本機（SQLite，Python 內建，不用裝東西）：
+
+```bash
+python3 tools/wl.py sync --month 2026-11   # 把某個月抓下來存檔
+python3 tools/wl.py history                # 查詢（不用登入、不用連線）
+python3 tools/wl.py db                     # 資料庫概況
+python3 tools/wl.py export --from-db --month 2026-11 --out ./export
+```
+
+`history` 完全離線，所以系統連不上、或你放假想查資料都還在。
+打卡、匯入工時、網頁介面操作，都會順手寫進資料庫，不用特別記得 sync。
+
+資料庫位置：`~/.local/share/work-log/wl.sqlite3`
+（家目錄不能寫時會放在程式旁邊的 `.wl.sqlite3`）
+
 ## 匯出 / 匯入
 
 ```bash
@@ -144,11 +203,13 @@ python3 tools/wl.py import --file hours.csv --yes
 ## 檔案
 
 ```
-tools/wl.py      指令列：打卡、紀錄、匯出、匯入
+tools/wl.py      指令列：打卡、自動下班、紀錄、同步、匯出、匯入
 tools/serve.py   本機網頁介面
 tools/ui.html    介面本體
 screenshot*.png  README 用的截圖
 ```
+
+本機資料庫 `~/.local/share/work-log/wl.sqlite3` 不在 repo 裡。
 
 ## 注意
 

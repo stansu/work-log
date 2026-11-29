@@ -31,7 +31,9 @@ import datetime as dt
 import json
 import os
 import re
+import sqlite3
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -42,6 +44,84 @@ UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0 Safari/537.36")
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS punch (
+  date       TEXT PRIMARY KEY,
+  in_time    TEXT,
+  out_time   TEXT,
+  in_place   TEXT,
+  out_place  TEXT,
+  status     TEXT,
+  updated_at INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS worklog (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  date          TEXT NOT NULL,
+  project_no    TEXT NOT NULL,
+  project_name  TEXT,
+  accounting_no TEXT,
+  work          TEXT,
+  hours         REAL NOT NULL,
+  updated_at    INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS idx_worklog_date ON worklog(date);
+"""
+
+
+def db_path():
+    """本機資料庫放哪。家目錄不能寫就退回程式旁邊。"""
+    preferred = os.path.expanduser("~/.local/share/work-log/wl.sqlite3")
+    for path in (preferred, os.path.join(HERE, ".wl.sqlite3")):
+        try:
+            os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+            return path
+        except OSError:
+            continue
+    return os.path.join(HERE, ".wl.sqlite3")
+
+
+def db():
+    con = sqlite3.connect(db_path())
+    con.row_factory = sqlite3.Row
+    con.executescript(SCHEMA)
+    return con
+
+
+def db_save_punch(con, date, in_time=None, out_time=None, in_place=None, out_place=None, status=None):
+    now = int(time.time())
+    row = con.execute("SELECT * FROM punch WHERE date = ?", (date,)).fetchone()
+    if row:
+        con.execute(
+            "UPDATE punch SET in_time=?, out_time=?, in_place=?, out_place=?, status=?, updated_at=? WHERE date=?",
+            (in_time or row["in_time"], out_time or row["out_time"],
+             in_place or row["in_place"], out_place or row["out_place"],
+             status if status is not None else row["status"], now, date),
+        )
+    else:
+        con.execute(
+            "INSERT INTO punch (date, in_time, out_time, in_place, out_place, status, updated_at)"
+            " VALUES (?,?,?,?,?,?,?)",
+            (date, in_time, out_time, in_place, out_place, status, now),
+        )
+    con.commit()
+
+
+def db_save_worklog(con, date, rows):
+    """整天覆蓋 —— 跟 API 的語意一致。"""
+    now = int(time.time())
+    con.execute("DELETE FROM worklog WHERE date = ?", (date,))
+    con.executemany(
+        "INSERT INTO worklog (date, project_no, project_name, accounting_no, work, hours, updated_at)"
+        " VALUES (?,?,?,?,?,?,?)",
+        [(date, r.get("project_no", ""), r.get("project_name", ""), r.get("accounting_no", ""),
+          r.get("work") or "", float(r.get("hours") or 0), now) for r in rows],
+    )
+    con.commit()
+
+
 CONFIG_PATHS = [
     "config.json",                                    # 目前目錄
     os.path.join("_local", "config.json"),
@@ -271,13 +351,61 @@ def month_of(date_str):
     return date_str[:7]
 
 
+def fmt_ts(value):
+    """API 的 in/out 是 unix timestamp，轉成本地時間字串。"""
+    if not value:
+        return None
+    if isinstance(value, str):
+        return value
+    return dt.datetime.fromtimestamp(int(value)).strftime("%H:%M")
+
+
+def _hm(value, default):
+    try:
+        h, m = str(value).split(":")
+        return dt.time(int(h), int(m))
+    except (ValueError, AttributeError):
+        return default
+
+
+def compute_out(clock_in, cfg, day=None):
+    """依上班時間推算下班時間。
+
+    午休不計入工時；上班時間不早於 earliestIn（早到也算準時開始）。
+    例：08:00 上班、午休 12:00–13:30、工時 8 小時 → 17:30
+        07:30 上班 → 一樣 17:30（8 點才開始算）
+        08:45 上班 → 18:15
+    """
+    day = day or dt.date.today()
+    work = float(cfg.get("workHours") or 8)
+    earliest = _hm(cfg.get("earliestIn"), dt.time(8, 0))
+    lunch_s = _hm(cfg.get("lunchStart"), dt.time(12, 0))
+    lunch_e = _hm(cfg.get("lunchEnd"), dt.time(13, 30))
+
+    start = max(_hm(clock_in, earliest), earliest)
+    at = lambda t: dt.datetime.combine(day, t)
+    cursor = at(start)
+    remaining = dt.timedelta(hours=work)
+
+    if cursor < at(lunch_s):
+        worked = min(remaining, at(lunch_s) - cursor)
+        cursor += worked
+        remaining -= worked
+    if remaining > dt.timedelta(0):
+        if cursor < at(lunch_e):
+            cursor = at(lunch_e)
+        cursor += remaining
+
+    return cursor.replace(second=0, microsecond=0).time()
+
+
 # ---------------------------------------------------------------- 指令
 
 def cmd_status(c, args):
     s = c.api("/check/status?date=" + (args.date or today()))
     st = s.get("setting") or {}
     print(f"日期      {args.date or today()}")
-    print(f"上班      {s.get('in') or '—'}    下班 {s.get('out') or '—'}")
+    print(f"上班      {fmt_ts(s.get('in')) or '—'}    下班 {fmt_ts(s.get('out')) or '—'}")
     if st.get("in_begin"):
         print(f"上班時段  {st['in_begin']}–{st['in_end']}   下班時段 {st['out_begin']}–{st['out_end']}")
     return s
@@ -287,10 +415,10 @@ def cmd_punch(c, kind, args):
     date = args.date or today()
     s = c.api(f"/check/status?date={date}")
     if kind == "in" and s.get("in"):
-        print(f"今天已經打過上班卡：{s['in']}")
+        print(f"今天已經打過上班卡：{fmt_ts(s['in'])}")
         return
     if kind == "out" and s.get("out"):
-        print(f"今天已經打過下班卡：{s['out']}")
+        print(f"今天已經打過下班卡：{fmt_ts(s['out'])}")
         return
     if kind == "out" and not s.get("in"):
         die("今天還沒上班打卡")
@@ -310,7 +438,70 @@ def cmd_punch(c, kind, args):
     got = after.get("in" if kind == "in" else "out")
     if not got:
         die(f"{label}卡送出後狀態沒更新，請手動確認")
-    print(f"✔ {label}打卡完成：{got}")
+    print(f"✔ {label}打卡完成：{fmt_ts(got)}")
+
+    try:
+        con = db()
+        db_save_punch(con, date, in_time=fmt_ts(after.get("in")), out_time=fmt_ts(after.get("out")),
+                      in_place=after.get("in_position"), out_place=after.get("out_position"))
+        con.close()
+    except sqlite3.Error:
+        pass
+
+    if kind == "in":
+        est = compute_out(fmt_ts(got), c.cfg, dt.date.fromisoformat(date))
+        print(f"   預計下班 {est:%H:%M}")
+        print(f"   （設定 auto-out 排程的話，會在 {est:%H:%M} 之後自動打卡）")
+
+
+def cmd_auto_out(c, args):
+    """到點了就打下班卡；沒上班、已打過、還沒到時間、超過下班時段都不動作。
+
+    設計成可以每 5 分鐘跑一次（cron），靠「狀態」判斷而不是靠排程，
+    所以機器睡著、重開、晚點才醒，下次觸發都會補上。
+    """
+    date = args.date or today()
+    s = c.api(f"/check/status?date={date}")
+
+    if not s.get("in"):
+        print("今天還沒上班打卡，不動作")
+        return
+    if s.get("out"):
+        print(f"已經打過下班卡：{fmt_ts(s['out'])}")
+        return
+
+    target = compute_out(fmt_ts(s["in"]), c.cfg, dt.date.fromisoformat(date))
+    deadline = _hm((s.get("setting") or {}).get("out_end"), dt.time(19, 0))
+    now = dt.datetime.now()
+
+    print(f"上班 {fmt_ts(s['in'])} → 預計下班 {target:%H:%M}（現在 {now:%H:%M}）")
+
+    if now.time() < target and not args.force:
+        left = dt.datetime.combine(now.date(), target) - now
+        print(f"還不到時間，剩 {int(left.total_seconds() // 60)} 分鐘")
+        return
+
+    if now.time() > deadline and not args.force:
+        print(f"已超過下班時段（{deadline:%H:%M}），不自動打卡；請用補打卡申請")
+        return
+
+    if args.dry_run:
+        print("（--dry-run：沒有送出）")
+        return
+
+    location = s.get("out_position") or c.cfg.get("outLocation") or ""
+    c.api("/check/punch-out", "POST", {"location": location, "date": date})
+    after = c.api(f"/check/status?date={date}")
+    if not after.get("out"):
+        die("下班卡送出後狀態沒更新，請手動確認")
+    try:
+        con = db()
+        db_save_punch(con, date, in_time=fmt_ts(after.get("in")), out_time=fmt_ts(after.get("out")),
+                      in_place=after.get("in_position"), out_place=after.get("out_position"))
+        con.close()
+    except sqlite3.Error:
+        pass
+    print(f"✔ 下班打卡完成：{fmt_ts(after['out'])}")
 
 
 def fetch_records(c, start, end):
@@ -353,8 +544,98 @@ def cmd_hours(c, args):
     print(f"\n合計 {total:.2f} h（{len(days)} 天）")
 
 
+def export_from_db(start, end, args):
+    month = args.month or start[:7]
+    outdir = args.out or "."
+    os.makedirs(outdir, exist_ok=True)
+    con = db()
+
+    punch_path = os.path.join(outdir, f"punch-{month}.csv")
+    rows = con.execute("SELECT * FROM punch WHERE date BETWEEN ? AND ? ORDER BY date", (start, end)).fetchall()
+    with open(punch_path, "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f)
+        w.writerow(["date", "in", "out", "status"])
+        for r in rows:
+            w.writerow([r["date"], r["in_time"] or "", r["out_time"] or "", r["status"] or ""])
+    print(f"✔ 打卡紀錄 {len(rows)} 筆 → {punch_path}")
+
+    hours_path = os.path.join(outdir, f"hours-{month}.csv")
+    rows = con.execute("SELECT * FROM worklog WHERE date BETWEEN ? AND ? ORDER BY date, id", (start, end)).fetchall()
+    with open(hours_path, "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f)
+        w.writerow(["date", "project_no", "project_name", "accounting_no", "work", "hours"])
+        for r in rows:
+            w.writerow([r["date"], r["project_no"], r["project_name"], r["accounting_no"], r["work"], r["hours"]])
+    print(f"✔ 工時回報 {len(rows)} 筆 → {hours_path}")
+    con.close()
+
+
+def cmd_sync(c, args):
+    """把某個月的打卡與工時抓下來存進本機資料庫。"""
+    start, end = month_bounds(args.month)
+    con = db()
+
+    rows = fetch_records(c, start, end)
+    for r in rows:
+        db_save_punch(con, r["date"], in_time=r.get("in"), out_time=r.get("out"),
+                      in_place=r.get("in_position"), out_place=r.get("out_position"),
+                      status=r.get("punch_status") or "")
+
+    days = fetch_hours(c, start, end)
+    for d, rs in days:
+        db_save_worklog(con, d, rs)
+
+    n_hours = con.execute("SELECT COUNT(*) FROM worklog WHERE date BETWEEN ? AND ?", (start, end)).fetchone()[0]
+    total = con.execute("SELECT COALESCE(SUM(hours),0) FROM worklog WHERE date BETWEEN ? AND ?",
+                        (start, end)).fetchone()[0]
+    con.close()
+    print(f"✔ {start} ~ {end}：打卡 {len(rows)} 天、工時 {n_hours} 筆（{total:g} h）")
+    print(f"  資料庫：{db_path()}")
+
+
+def cmd_history(c, args):
+    """從本機資料庫讀，不用登入、不用連線。"""
+    start, end = month_bounds(args.month)
+    con = db()
+    punch = {r["date"]: r for r in con.execute(
+        "SELECT * FROM punch WHERE date BETWEEN ? AND ? ORDER BY date", (start, end))}
+    work = {}
+    for r in con.execute("SELECT * FROM worklog WHERE date BETWEEN ? AND ? ORDER BY date", (start, end)):
+        work.setdefault(r["date"], []).append(r)
+
+    if not punch and not work:
+        con.close()
+        print(f"資料庫沒有 {start} ~ {end} 的資料。先跑：python3 tools/wl.py sync --month {start[:7]}")
+        return
+
+    total = 0.0
+    print("日期        上班    下班    工時   備註")
+    for date in sorted(set(punch) | set(work)):
+        p = punch.get(date)
+        hrs = sum(r["hours"] for r in work.get(date, []))
+        total += hrs
+        print(f"{date}  {(p['in_time'] if p and p['in_time'] else '—'):<6}  "
+              f"{(p['out_time'] if p and p['out_time'] else '—'):<6}  {hrs:>5.2f}  "
+              f"{(p['status'] if p else '') or ''}")
+    con.close()
+    print(f"\n合計 {total:.2f} h")
+
+
+def cmd_db(c, args):
+    con = db()
+    p = con.execute("SELECT COUNT(*) n, MIN(date) a, MAX(date) b FROM punch").fetchone()
+    w = con.execute("SELECT COUNT(*) n, MIN(date) a, MAX(date) b FROM worklog").fetchone()
+    total = con.execute("SELECT COALESCE(SUM(hours),0) FROM worklog").fetchone()[0]
+    con.close()
+    print(f"資料庫 {db_path()}")
+    print(f"打卡 {p['n']} 筆" + (f"（{p['a']} ~ {p['b']}）" if p["n"] else ""))
+    print(f"工時 {w['n']} 筆" + (f"（{w['a']} ~ {w['b']}）" if w["n"] else "") + f"，累計 {total:g} h")
+
+
 def cmd_export(c, args):
     start, end = month_bounds(args.month)
+    if args.from_db:
+        return export_from_db(start, end, args)
     month = args.month or today()[:7]
     outdir = args.out or "."
     os.makedirs(outdir, exist_ok=True)
@@ -441,6 +722,12 @@ def cmd_import(c, args):
         c.api("/check/breakdown/records", "POST", {"date": d, "payload": by_date[d]})
         after = c.api(f"/check/breakdown/records?date={d}").get("records") or []
         status = "OK" if len(after) == len(by_date[d]) else f"筆數不符（{len(after)}）"
+        try:
+            con = db()
+            db_save_worklog(con, d, after)
+            con.close()
+        except sqlite3.Error:
+            pass
         print(f"  {d} → {status}")
     print("完成。")
 
@@ -462,6 +749,11 @@ def main():
         q.add_argument("--location", help="打卡地點代碼")
         q.add_argument("--yes", action="store_true", help="不問確認")
 
+    a = sub.add_parser("auto-out", help="到下班時間就自動打下班卡（給排程用）")
+    a.add_argument("--date")
+    a.add_argument("--force", action="store_true", help="不管時間，直接打")
+    a.add_argument("--dry-run", action="store_true", help="只顯示會做什麼")
+
     r = sub.add_parser("records", help="打卡紀錄")
     r.add_argument("--month")
 
@@ -471,6 +763,15 @@ def main():
     e = sub.add_parser("export", help="匯出 CSV")
     e.add_argument("--month")
     e.add_argument("--out", help="輸出目錄（預設目前目錄）")
+    e.add_argument("--from-db", action="store_true", help="從本機資料庫匯出（不連線）")
+
+    sy = sub.add_parser("sync", help="把當月資料抓進本機資料庫")
+    sy.add_argument("--month")
+
+    hi = sub.add_parser("history", help="查本機資料庫（不用登入）")
+    hi.add_argument("--month")
+
+    sub.add_parser("db", help="本機資料庫概況")
 
     i = sub.add_parser("import", help="匯入工時回報 CSV")
     i.add_argument("--file", required=True)
@@ -482,6 +783,15 @@ def main():
         p.print_help()
         sys.exit(1)
 
+    if args.cmd in ("history", "db") or (args.cmd == "export" and args.from_db):
+        # 這幾個只讀本機資料庫，不需要連線
+        args.cmd = {"history": "history", "db": "db", "export": "export"}[args.cmd]
+        if args.cmd == "history":
+            return cmd_history(None, args)
+        if args.cmd == "db":
+            return cmd_db(None, args)
+        return cmd_export(None, args)
+
     c = Client(load_config(args.config))
     c.login(use_cache=not args.no_cache)
 
@@ -489,12 +799,16 @@ def main():
         cmd_status(c, args)
     elif args.cmd in ("in", "out"):
         cmd_punch(c, args.cmd, args)
+    elif args.cmd == "auto-out":
+        cmd_auto_out(c, args)
     elif args.cmd == "records":
         cmd_records(c, args)
     elif args.cmd == "hours":
         cmd_hours(c, args)
     elif args.cmd == "export":
         cmd_export(c, args)
+    elif args.cmd == "sync":
+        cmd_sync(c, args)
     elif args.cmd == "import":
         cmd_import(c, args)
 

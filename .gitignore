@@ -4,4 +4,5 @@ shot/
 __pycache__/
 *.pyc
 .cookies.txt
+*.sqlite3
 *.log

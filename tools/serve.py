@@ -23,7 +23,8 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from wl import Client, UA, load_config, today  # noqa: E402
+from wl import (Client, UA, db, db_save_punch, db_save_worklog,  # noqa: E402
+                fmt_ts, load_config, today)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOURS_TTL = 300  # 秒
@@ -125,6 +126,8 @@ def make_routes(api, ui_html, app_origin):
     def status():
         d = today()
         s = api.get(f"/check/status?date={d}")
+        s["in"] = fmt_ts(s.get("in"))
+        s["out"] = fmt_ts(s.get("out"))
         return {"date": d, **s}
 
     def records():
@@ -153,9 +156,9 @@ def make_routes(api, ui_html, app_origin):
         d = today()
         s = api.get(f"/check/status?date={d}")
         if kind == "in" and s.get("in"):
-            return {"ok": True, "time": s["in"]}
+            return {"ok": True, "time": fmt_ts(s["in"])}
         if kind == "out" and s.get("out"):
-            return {"ok": True, "time": s["out"]}
+            return {"ok": True, "time": fmt_ts(s["out"])}
         if kind == "out" and not s.get("in"):
             raise ValueError("今天還沒上班打卡")
 
@@ -165,7 +168,16 @@ def make_routes(api, ui_html, app_origin):
         t = after.get("in" if kind == "in" else "out")
         if not t:
             raise ValueError("送出後狀態沒更新，請手動確認")
-        return {"ok": True, "time": t}
+
+        try:
+            con = db()
+            db_save_punch(con, d, in_time=fmt_ts(after.get("in")), out_time=fmt_ts(after.get("out")),
+                          in_place=after.get("in_position"), out_place=after.get("out_position"))
+            con.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+        return {"ok": True, "time": fmt_ts(t)}
 
     def breakdown(body):
         b = body or {}
@@ -192,6 +204,13 @@ def make_routes(api, ui_html, app_origin):
         saved = after.get("records") or []
         if len(saved) <= before:
             raise ValueError("送出後筆數沒增加，請手動確認")
+
+        try:
+            con = db()
+            db_save_worklog(con, d, saved)
+            con.close()
+        except Exception:  # noqa: BLE001
+            pass
         with _lock:
             _cache["data"] = None
         return {
