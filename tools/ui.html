@@ -935,8 +935,16 @@ function recRows() {
 function sortRows(rows) {
   const { key, dir } = recSort;
   return rows.slice().sort((a, b) => {
-    if (key === 'hours') return (Number(a[key]) - Number(b[key])) * dir;
-    return String(a[key] ?? '').localeCompare(String(b[key] ?? '')) * dir;
+    const x = a[key];
+    const y = b[key];
+
+    // 兩邊都是數字就比數值（筆數、時數），否則比字串
+    // 注意：Number('') 是 0、Number('08:58') 是 NaN，所以要各自檢查
+    const nx = typeof x === 'number' ? x : NaN;
+    const ny = typeof y === 'number' ? y : NaN;
+    if (!Number.isNaN(nx) && !Number.isNaN(ny)) return (nx - ny) * dir;
+
+    return String(x ?? '').localeCompare(String(y ?? '')) * dir;
   });
 }
 
