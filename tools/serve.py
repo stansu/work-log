@@ -179,6 +179,9 @@ def make_routes(api, ui_html, app_origin, cfg):
         else:
             # 沒給範圍 = 全部
             start, end = "2000-01-01", today()
+
+        if start > end:
+            start, end = end, start
         return read_history(start, end)
 
     def sync(body):

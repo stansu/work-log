@@ -971,7 +971,16 @@ function renderColPicks() {
 }
 
 function histRange() {
-  return { from: $('hist-from').value || '', to: $('hist-to').value || '' };
+  let from = $('hist-from').value || '';
+  let to = $('hist-to').value || '';
+
+  if (from && to && from > to) {
+    [from, to] = [to, from];
+    $('hist-from').value = from;
+    $('hist-to').value = to;
+    toast('起訖日期相反，已自動對調');
+  }
+  return { from, to };
 }
 
 async function loadHistory() {
