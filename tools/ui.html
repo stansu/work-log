@@ -146,6 +146,38 @@
   .btn:active { transform: scale(.99); }
 
 
+
+  /* 分頁 */
+  .tabs {
+    display: flex; gap: 6px; margin: 0 46px 18px 0; background: var(--card);
+    border: 1px solid var(--line); border-radius: 999px; padding: 4px;
+  }
+  .tabs button {
+    flex: 1; border: 0; background: transparent; color: var(--muted); font: inherit;
+    font-size: 14px; font-weight: 600; padding: 8px; border-radius: 999px; cursor: pointer;
+  }
+  .tabs button.on { background: var(--accent); color: var(--accent-ink); }
+  body.rec-view .wrap { max-width: 1040px; }
+
+  #rec-mode { grid-template-columns: repeat(2, 1fr); margin-bottom: 10px; }
+
+  .cols { border: 1px solid var(--line); border-radius: 10px; margin-bottom: 10px; background: var(--bg); }
+  .cols summary { padding: 9px 12px; font-size: 13px; color: var(--muted); }
+  .col-picks { display: flex; flex-wrap: wrap; gap: 10px 18px; padding: 0 12px 12px; font-size: 13.5px; }
+  .col-pick { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+
+  .tablewrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  #rec-table { width: 100%; min-width: 460px; }
+  #rec-table th {
+    cursor: pointer; user-select: none; white-space: nowrap; padding: 9px 12px;
+    text-align: left;
+    border-bottom: 1px solid var(--line); font-weight: 600; color: var(--muted); font-size: 13px;
+  }
+  #rec-table th:hover { color: var(--ink); }
+  #rec-table th.n { text-align: right; }
+  #rec-table td { border-bottom: 1px solid var(--line); padding: 7px 12px; }
+  #rec-table td.muted { white-space: nowrap; }
+
   /* 外觀設定 */
   .gear {
     position: fixed; top: 14px; right: 14px; width: 38px; height: 38px; border-radius: 50%;
@@ -184,6 +216,12 @@
 </head>
 <body>
 <div class="wrap">
+  <div class="tabs">
+    <button data-view="punch" class="on">打卡</button>
+    <button data-view="records">紀錄</button>
+  </div>
+
+  <div id="view-punch">
   <div class="clock">
     <div class="date" id="date">—</div>
     <div class="time" id="time">--:--</div>
@@ -227,19 +265,40 @@
     </div>
   </details>
 
-  <details id="hist-card">
-    <summary><span>歷史紀錄（本機資料庫）</span><span class="chev"></span></summary>
-    <div class="body">
+  </div><!-- /view-punch -->
+
+  <div id="view-records" hidden>
+    <div class="card">
       <div class="bar">
         <input type="month" id="hist-month">
         <button class="btn" id="hist-sync">同步</button>
       </div>
-      <table><tbody id="hist-rows"><tr><td class="muted">選一個月份</td></tr></tbody></table>
-      <div class="total"><span>合計</span><span id="hist-total">—</span></div>
-      <h2 style="margin-top:16px">各專案累計</h2>
+
+      <div class="seg" id="rec-mode">
+        <button data-mode="day" class="on">每日</button>
+        <button data-mode="item">工時明細</button>
+      </div>
+
+      <details class="cols">
+        <summary>欄位 <span class="muted" id="cols-hint"></span><span class="chev"></span></summary>
+        <div class="col-picks" id="col-picks"></div>
+      </details>
+
+      <div class="tablewrap">
+        <table id="rec-table">
+          <thead><tr id="rec-head"></tr></thead>
+          <tbody id="rec-body"><tr><td class="muted">選一個月份</td></tr></tbody>
+        </table>
+      </div>
+
+      <div class="total"><span id="rec-count">—</span><span id="rec-total">—</span></div>
+    </div>
+
+    <div class="card">
+      <h2>各專案累計</h2>
       <div id="hist-projects" class="muted">—</div>
     </div>
-  </details>
+  </div><!-- /view-records -->
 
   <div class="card">
     <h2>假勤</h2>
@@ -798,36 +857,126 @@ mqDark.addEventListener('change', applyTheme);
 applyTheme();
 
 
-/* ---------------- 歷史紀錄（本機資料庫） ---------------- */
+/* ---------------- 紀錄（本機資料庫） ---------------- */
+
+const DAY_COLS = [
+  { k: 'date', t: '日期' }, { k: 'in', t: '上班' }, { k: 'out', t: '下班' },
+  { k: 'hours', t: '工時', num: true }, { k: 'status', t: '備註', muted: true },
+];
+const ITEM_COLS = [
+  { k: 'date', t: '日期' }, { k: 'project_no', t: '專案代號' }, { k: 'project_name', t: '專案名稱' },
+  { k: 'work', t: '階段' }, { k: 'hours', t: '時數', num: true },
+];
+
+let histData = null;
+let recMode = 'day';
+let recSort = { key: 'date', dir: 1 };
+const hiddenCols = new Set();
+
+const curCols = () => (recMode === 'day' ? DAY_COLS : ITEM_COLS);
+
+function recRows() {
+  if (!histData) return [];
+  if (recMode === 'day') {
+    return histData.days.map(d => ({
+      date: d.date, in: d.in, out: d.out, hours: d.hours, status: d.status,
+    }));
+  }
+  const out = [];
+  for (const d of histData.days) {
+    for (const p of d.projects) out.push({ date: d.date, ...p });
+  }
+  return out;
+}
+
+function sortRows(rows) {
+  const { key, dir } = recSort;
+  return rows.slice().sort((a, b) => {
+    if (key === 'hours') return (Number(a[key]) - Number(b[key])) * dir;
+    return String(a[key] ?? '').localeCompare(String(b[key] ?? '')) * dir;
+  });
+}
+
+function renderRecTable() {
+  const head = $('rec-head');
+  const body = $('rec-body');
+  if (!head || !body) return;
+
+  const list = curCols().filter(c => !hiddenCols.has(recMode + ':' + c.k));
+
+  head.innerHTML = list.map(c => `<th data-k="${c.k}" class="${c.num ? 'n' : ''}">${c.t}${
+    recSort.key === c.k ? (recSort.dir > 0 ? ' ▲' : ' ▼') : ''
+  }</th>`).join('');
+
+  head.querySelectorAll('th').forEach(th => {
+    th.onclick = () => {
+      const k = th.dataset.k;
+      recSort = recSort.key === k ? { key: k, dir: -recSort.dir } : { key: k, dir: 1 };
+      renderRecTable();
+    };
+  });
+
+  const rows = sortRows(recRows());
+  if (!rows.length) {
+    body.innerHTML = `<tr><td class="muted" colspan="${list.length}">沒有資料</td></tr>`;
+  } else {
+    body.innerHTML = rows.map(r => `<tr>${list.map(c => {
+      let v = r[c.k];
+      if (c.k === 'date') v = String(v).slice(5);
+      if (v === null || v === undefined || v === '') v = '—';
+      if (c.k === 'hours') v = v + ' h';
+      return `<td class="${c.num ? 'n' : ''} ${c.muted ? 'muted' : ''}">${esc(v)}</td>`;
+    }).join('')}</tr>`).join('');
+  }
+
+  const total = rows.reduce((s, r) => s + Number(r.hours || 0), 0);
+  $('rec-count').textContent = `${rows.length} 列`;
+  $('rec-total').textContent = `合計 ${round(total)} h`;
+}
+
+function renderColPicks() {
+  const box = $('col-picks');
+  box.innerHTML = curCols().map(c => {
+    const id = recMode + ':' + c.k;
+    return `<label class="col-pick"><input type="checkbox" data-id="${id}"
+      ${hiddenCols.has(id) ? '' : 'checked'}> ${c.t}</label>`;
+  }).join('');
+
+  box.querySelectorAll('input').forEach(input => {
+    input.onchange = () => {
+      if (input.checked) hiddenCols.delete(input.dataset.id);
+      else hiddenCols.add(input.dataset.id);
+      renderRecTable();
+      renderColPicks();
+    };
+  });
+
+  const shown = curCols().filter(c => !hiddenCols.has(recMode + ':' + c.k)).length;
+  $('cols-hint').textContent = `· ${shown}/${curCols().length}`;
+}
 
 async function loadHistory() {
   const month = $('hist-month').value || today.slice(0, 7);
-  let data;
   try {
-    data = await getJSON('/api/history?month=' + encodeURIComponent(month));
+    histData = await getJSON('/api/history?month=' + encodeURIComponent(month));
   } catch (e) {
-    $('hist-rows').innerHTML = `<tr><td class="muted">${e.message}</td></tr>`;
+    histData = null;
+    $('rec-body').innerHTML = `<tr><td class="muted">${esc(e.message)}</td></tr>`;
     return;
   }
 
-  const rows = data.days || [];
-  if (!rows.length) {
-    $('hist-rows').innerHTML = `<tr><td class="muted">本機沒有 ${month} 的資料，按「同步」抓下來</td></tr>`;
-    $('hist-total').textContent = '—';
+  if (!histData.days.length) {
+    $('rec-body').innerHTML = `<tr><td class="muted">本機沒有 ${month} 的資料，按「同步」抓下來</td></tr>`;
+    $('rec-count').textContent = '—';
+    $('rec-total').textContent = '—';
     $('hist-projects').textContent = '—';
     return;
   }
 
-  $('hist-rows').innerHTML = rows.map(d => `<tr>
-      <td class="d">${d.date.slice(5)}</td>
-      <td>${d.in || '—'}</td>
-      <td>${d.out || '—'}</td>
-      <td class="n">${d.hours} h</td>
-      <td class="n muted">${esc(d.status || '')}</td>
-    </tr>`).join('');
-  $('hist-total').textContent = data.total + ' h';
+  renderRecTable();
+  renderColPicks();
 
-  const projects = data.projects || [];
+  const projects = histData.projects || [];
   $('hist-projects').innerHTML = projects.length
     ? projects.map(p => `<div class="row">
           <span>${esc(p.project_name || p.project_no)}<span class="sub"> · ${p.count} 筆</span></span>
@@ -858,11 +1007,30 @@ async function syncMonth() {
   }
 }
 
+function setView(view) {
+  document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('on', b.dataset.view === view));
+  $('view-punch').hidden = view !== 'punch';
+  $('view-records').hidden = view !== 'records';
+  document.body.classList.toggle('rec-view', view === 'records');
+  if (view === 'records' && !histData) loadHistory().catch(() => {});
+}
+
+document.querySelectorAll('.tabs button').forEach(b => {
+  b.onclick = () => setView(b.dataset.view);
+});
+
+document.querySelectorAll('#rec-mode button').forEach(b => {
+  b.onclick = () => {
+    recMode = b.dataset.mode;
+    document.querySelectorAll('#rec-mode button').forEach(x => x.classList.toggle('on', x === b));
+    recSort = { key: 'date', dir: 1 };
+    renderRecTable();
+    renderColPicks();
+  };
+});
+
 $('hist-sync').onclick = syncMonth;
 $('hist-month').addEventListener('change', () => loadHistory().catch(() => {}));
-$('hist-card').addEventListener('toggle', () => {
-  if ($('hist-card').open) loadHistory().catch(() => {});
-});
 
 /* ---------------- 啟動 ---------------- */
 

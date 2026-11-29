@@ -1,0 +1,10 @@
+[Unit]
+Description=每天 20:00 同步當月資料
+
+[Timer]
+OnCalendar=*-*-* 20:00:00
+Persistent=true
+Unit=wl-sync.service
+
+[Install]
+WantedBy=timers.target

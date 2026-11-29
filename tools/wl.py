@@ -73,15 +73,36 @@ CREATE INDEX IF NOT EXISTS idx_worklog_date ON worklog(date);
 
 
 def db_path():
-    """本機資料庫放哪。家目錄不能寫就退回程式旁邊。"""
-    preferred = os.path.expanduser("~/.local/share/work-log/wl.sqlite3")
-    for path in (preferred, os.path.join(HERE, ".wl.sqlite3")):
+    """本機資料庫放哪。
+
+    1. 已經有資料的優先（不要因為換了判斷邏輯就換一個空資料庫）
+    2. 否則找一個真的寫得進去的目錄
+    """
+    candidates = [
+        os.path.expanduser("~/.local/share/work-log/wl.sqlite3"),
+        os.path.join(HERE, ".wl.sqlite3"),
+    ]
+
+    def writable(path):
+        folder = os.path.dirname(path)
         try:
-            os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
-            return path
+            os.makedirs(folder, mode=0o700, exist_ok=True)
+            probe = os.path.join(folder, ".wl-probe")
+            with open(probe, "w"):
+                pass
+            os.remove(probe)
+            return True
         except OSError:
-            continue
-    return os.path.join(HERE, ".wl.sqlite3")
+            return False
+
+    # 已經有資料又寫得進去的優先
+    for path in candidates:
+        if os.path.isfile(path) and os.path.getsize(path) > 0 and writable(path):
+            return path
+    for path in candidates:
+        if writable(path):
+            return path
+    return candidates[-1]
 
 
 def db():
@@ -117,7 +138,7 @@ def db_save_worklog(con, date, rows):
     con.executemany(
         "INSERT INTO worklog (date, project_no, project_name, accounting_no, work, hours, updated_at)"
         " VALUES (?,?,?,?,?,?,?)",
-        [(date, r.get("project_no", ""), r.get("project_name", ""), r.get("accounting_no", ""),
+        [(date, r.get("project_no") or "", r.get("project_name") or "", r.get("accounting_no") or "",
           r.get("work") or "", float(r.get("hours") or 0), now) for r in rows],
     )
     con.commit()
@@ -174,14 +195,14 @@ class Client:
         self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(self.jar))
         self.ready = False
 
-    def _open(self, url, data=None, headers=None, method=None):
+    def _open(self, url, data=None, headers=None, method=None, timeout=30):
         req = urllib.request.Request(url, data=data, method=method)
         req.add_header("User-Agent", UA)
         req.add_header("Accept-Language", "zh-TW,zh;q=0.9")
         for k, v in (headers or {}).items():
             req.add_header(k, v)
         try:
-            return self.opener.open(req, timeout=30)
+            return self.opener.open(req, timeout=timeout)
         except urllib.error.HTTPError as exc:
             return exc
         except urllib.error.URLError as exc:
@@ -304,7 +325,7 @@ class Client:
         with ThreadPoolExecutor(max_workers=workers) as pool:
             return list(pool.map(one, paths))
 
-    def api(self, path, method="GET", payload=None):
+    def api(self, path, method="GET", payload=None, timeout=30):
         if not self.ready and path != "/check/status":
             self.login()
         url = self.cfg["appOrigin"].rstrip("/") + path
@@ -318,7 +339,7 @@ class Client:
             headers["Content-Type"] = "application/json"
             data = json.dumps(payload or {}).encode()
 
-        resp = self._open(url, data=data, headers=headers, method=method)
+        resp = self._open(url, data=data, headers=headers, method=method, timeout=timeout)
         text = resp.read().decode("utf-8", "replace")
 
         if text.lstrip().lower().startswith("<!doctype"):
@@ -640,7 +661,77 @@ def read_history(start, end):
     }
 
 
+def sync_all(c):
+    """把系統裡看得到的資料全部抓下來。
+
+    打卡一次就回傳全部；工時得一天一天抓（系統沒給區間查詢），所以會慢。
+    """
+    con = db()
+
+    # 一次抓很多年會回傳幾 MB、要 20–30 秒；範圍拉太前面伺服器會直接 500，
+    # 所以從近的往回試，第一個成功的就用（回傳區間本來就會往前後各延伸約兩個月）。
+    rec = None
+    for start in ("2015-01-01", "2019-01-01", "2022-01-01", "2025-01-01"):
+        try:
+            rec = c.api(f"/check/records?start={start}&end={today()}", timeout=180)
+            break
+        except SystemExit:
+            print(f"  從 {start} 抓不到（伺服器回錯誤），換下一個範圍", flush=True)
+    if rec is None:
+        die("打卡紀錄抓不到，請稍後再試")
+
+    # 系統會替「很久以前」的每個上班日產生空白列，只留真的有打卡或請假的
+    rows = [
+        r for r in rec.get("records", [])
+        if r["date"] <= today()
+        and (r.get("in") or r.get("out") or (r.get("punch_status") or "") not in ("", "缺勤"))
+    ]
+    now = int(time.time())
+    con.executemany(
+        "INSERT OR REPLACE INTO punch (date, in_time, out_time, in_place, out_place, status, updated_at)"
+        " VALUES (?,?,?,?,?,?,?)",
+        [(r["date"], r.get("in"), r.get("out"), r.get("in_position"), r.get("out_position"),
+          r.get("punch_status") or "", now) for r in rows],
+    )
+    con.commit()
+    print(f"  打卡 {len(rows)} 天", flush=True)
+
+    ov = c.api(f"/check/breakdown/overview?start=2000-01-01&end={today()}", timeout=180)
+    dates = sorted({r["date"] for r in ov.get("records", []) if r["date"] <= today()})
+    print(f"  工時 {len(dates)} 天，抓取中…", flush=True)
+
+    done = 0
+    for i in range(0, len(dates), 50):
+        chunk = dates[i:i + 50]
+        recs = c.fetch_many([f"/check/breakdown/records?date={d}" for d in chunk])
+        flat = []
+        for d, rec in zip(chunk, recs):
+            flat += [(d, r.get("project_no") or "", r.get("project_name") or "",
+                      r.get("accounting_no") or "", r.get("work") or "",
+                      float(r.get("hours") or 0), now) for r in (rec or {}).get("records") or []]
+        con.execute(f"DELETE FROM worklog WHERE date IN ({','.join('?' * len(chunk))})", chunk)
+        con.executemany(
+            "INSERT INTO worklog (date, project_no, project_name, accounting_no, work, hours, updated_at)"
+            " VALUES (?,?,?,?,?,?,?)", flat)
+        con.commit()
+        done += len(chunk)
+        print(f"    {done}/{len(dates)}", flush=True) if done % 100 == 0 else None
+
+    p = con.execute("SELECT COUNT(*) n FROM punch").fetchone()["n"]
+    w = con.execute("SELECT COUNT(*) n FROM worklog").fetchone()["n"]
+    total = con.execute("SELECT COALESCE(SUM(hours),0) s FROM worklog").fetchone()["s"]
+    con.close()
+    return {"punch": p, "worklog": w, "total": round(float(total), 2)}
+
+
 def cmd_sync(c, args):
+    if args.all:
+        print("同步全部資料…", flush=True)
+        r = sync_all(c)
+        print(f"✔ 完成：打卡 {r['punch']} 天、工時 {r['worklog']} 筆（累計 {r['total']:g} h）")
+        print(f"  資料庫：{db_path()}")
+        return
+
     start, end = month_bounds(args.month)
     r = sync_month(c, start, end)
     print(f"✔ {r['start']} ~ {r['end']}：打卡 {r['punch']} 天、工時 {r['worklog']} 筆（{r['total']:g} h）")
@@ -848,8 +939,9 @@ def main():
     e.add_argument("--out", help="輸出目錄（預設目前目錄）")
     e.add_argument("--from-db", action="store_true", help="從本機資料庫匯出（不連線）")
 
-    sy = sub.add_parser("sync", help="把當月資料抓進本機資料庫")
+    sy = sub.add_parser("sync", help="把資料抓進本機資料庫")
     sy.add_argument("--month")
+    sy.add_argument("--all", action="store_true", help="全部歷史資料（會跑幾分鐘）")
 
     hi = sub.add_parser("history", help="查本機資料庫（不用登入）")
     hi.add_argument("--month")

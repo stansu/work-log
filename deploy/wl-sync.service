@@ -1,0 +1,7 @@
+[Unit]
+Description=差勤系統：同步當月資料到本機資料庫
+
+[Service]
+Type=oneshot
+WorkingDirectory=__DIR__
+ExecStart=/usr/bin/python3 __DIR__/tools/wl.py sync
