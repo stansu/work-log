@@ -113,7 +113,7 @@
   .timer-run .st { color: var(--muted); font-size: 12.5px; }
   .field { margin-bottom: 10px; }
   .field label { display: block; font-size: 12.5px; color: var(--muted); margin-bottom: 5px; }
-  select, input[type="text"], input[type="number"], input[type="month"], input[type="date"] {
+  select, input[type="text"], input[type="number"], input[type="month"], input[type="date"], input[type="time"] {
     width: 100%; font: inherit; font-size: 14px; padding: 10px 12px; border-radius: 10px;
     border: 1px solid var(--line); background: var(--bg); color: var(--ink);
   }
@@ -593,6 +593,49 @@ function visibleProjects() {
   return out.filter(p => `${p.project_no} ${p.project_name}`.toLowerCase().includes(q));
 }
 
+/** 依畫面上的開始/結束重算時數（改時間時用） */
+function recalcPending() {
+  const startHM = $('pend-start').value;
+  const endHM = $('pend-end').value;
+  if (!startHM || !endHM || !pending) return;
+
+  const mk = (hm, base) => {
+    const [h, m] = hm.split(':').map(Number);
+    const d = new Date(base);
+    d.setHours(h, m, 0, 0);
+    return d.getTime();
+  };
+
+  const base = new Date(pending.end);
+  let start = mk(startHM, base);
+  let end = mk(endHM, base);
+  if (end <= start) end += 24 * 3600000;   // 跨夜（例如 23:00 → 01:00）
+
+  const raw = (end - start) / 3600000;
+  const lunchHours = lunchOverlap(start, end);
+  const hours = Math.min(24, Math.max(0.25, Math.round(Math.max(0, raw - lunchHours) * 4) / 4));
+
+  pending.start = start;
+  pending.end = end;
+  pending.raw = raw;
+  pending.lunchHours = lunchHours;
+  pending.hours = hours;
+
+  $('pend-hours').value = hours;
+  $('pend-total').textContent = hours + ' h';
+  paintPendingNote();
+}
+
+function paintPendingNote() {
+  const el = $('pend-note');
+  if (!el || !pending) return;
+  const span = `${stamp(new Date(pending.start))} → ${stamp(new Date(pending.end))}`;
+  const lunchText = pending.lunchHours > 0
+    ? ` · 已扣午休 ${Math.round(pending.lunchHours * 100) / 100} h`
+    : '';
+  el.textContent = span + lunchText;
+}
+
 /** 計時區間和午休重疊幾小時 */
 function lunchOverlap(startMs, endMs) {
   const minutes = hhmm => {
@@ -617,13 +660,17 @@ function renderTimer() {
       <div class="timer-run">
         <div>
           <div class="p">${esc(pending.name)}</div>
-          <div class="st">${stamp(new Date(pending.start))} → ${stamp(new Date(pending.end))}${
-            pending.lunchHours > 0
-              ? ` · 已扣午休 ${Math.round(pending.lunchHours * 100) / 100} h`
-              : ''
-          }</div>
+          <div class="st" id="pend-note"></div>
         </div>
-        <div class="el">${pending.hours} h</div>
+        <div class="el" id="pend-total">${pending.hours} h</div>
+      </div>
+      <div class="field">
+        <label>開始 / 結束（可改）</label>
+        <div class="bar">
+          <input type="time" id="pend-start" value="${stamp(new Date(pending.start))}">
+          <span class="dash">~</span>
+          <input type="time" id="pend-end" value="${stamp(new Date(pending.end))}">
+        </div>
       </div>
       <div class="field">
         <label>要寫入的時數（可改）</label>
@@ -639,6 +686,9 @@ function renderTimer() {
       </div>`;
     $('pend-cancel').onclick = () => { pending = null; renderTimer(); };
     $('pend-save').onclick = () => commitPending();
+    $('pend-start').onchange = recalcPending;
+    $('pend-end').onchange = recalcPending;
+    paintPendingNote();
     return;
   }
 
