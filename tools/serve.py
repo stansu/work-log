@@ -138,6 +138,48 @@ def month_data(api):
 
 
 def make_routes(api, ui_html, app_origin, cfg):
+    def replace_logs(body):
+        """整批覆蓋某一天的工時回報（編輯用）。"""
+        body = body or {}
+        date = body.get("date") or today()
+        rows = body.get("records") or []
+
+        payload = []
+        for r in rows:
+            if not (r.get("project_no") or "").strip():
+                raise ValueError("有欄位沒選專案")
+            h = float(r.get("hours") or 0)
+            if not 0 < h <= 24:
+                raise ValueError("時數要在 0–24 之間")
+            payload.append({
+                "project_no": r["project_no"].strip(),
+                "project_name": (r.get("project_name") or "").strip(),
+                "accounting_no": (r.get("accounting_no") or "").strip(),
+                "work": (r.get("work") or "").strip() or None,
+                "hours": h,
+            })
+
+        api.post("/check/breakdown/records", {"date": date, "payload": payload})
+        after = api.get(f"/check/breakdown/records?date={date}")
+        saved = after.get("records") or []
+        if len(saved) != len(payload):
+            raise ValueError(f"送出 {len(payload)} 筆，回來 {len(saved)} 筆，請重新確認")
+
+        try:
+            con = db()
+            db_save_worklog(con, date, saved)
+            con.close()
+        except Exception:  # noqa: BLE001
+            pass
+
+        with _lock:
+            _cache["data"] = None
+        return {
+            "ok": True,
+            "records": saved,
+            "dayTotal": round(sum(float(r.get("hours") or 0) for r in saved), 2),
+        }
+
     def status(query=None):
         d = today()
         s = api.get(f"/check/status?date={d}")
@@ -173,7 +215,30 @@ def make_routes(api, ui_html, app_origin, cfg):
         return month_data(api)
 
     def projects(query=None):
-        return api.get("/check/breakdown/autocomplete?q=&c=project_no")
+        base = api.get("/check/breakdown/autocomplete?q=&c=project_no")
+
+        # ?all=1：再把資料庫裡用過的專案補進來
+        # （系統的 autocomplete 只回一小段，常用專案常常不在裡面）
+        if (query or {}).get("all", [""])[0]:
+            try:
+                con = db()
+                rows = con.execute(
+                    "SELECT project_no AS project_no, MAX(project_name) AS project_name,"
+                    " MAX(accounting_no) AS accounting_no"
+                    " FROM worklog GROUP BY project_no").fetchall()
+                con.close()
+                seen = {x.get("project_no") for x in base}
+                for r in rows:
+                    if r["project_no"] and r["project_no"] not in seen:
+                        base.append({
+                            "project_no": r["project_no"],
+                            "project_name": r["project_name"] or "",
+                            "accounting_no": r["accounting_no"] or "",
+                        })
+            except Exception as exc:  # noqa: BLE001
+                print("⚠ 補專案清單失敗：", exc, file=sys.stderr)
+
+        return base
 
     def overview(query=None):
         return api.get("/check/overview")
@@ -291,6 +356,7 @@ def make_routes(api, ui_html, app_origin, cfg):
         ("GET", "/api/overview"): overview,
         ("POST", "/api/punch"): punch,
         ("POST", "/api/breakdown"): breakdown,
+        ("POST", "/api/logs"): replace_logs,
     }
 
 

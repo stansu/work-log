@@ -94,6 +94,27 @@
   details[open] .chev { transform: rotate(180deg); }
   details[open] summary { border-bottom: 1px solid var(--line); }
   .body { padding: 6px 18px 14px; }
+  .card-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+  .card-head h2 { margin: 0; }
+  .mini {
+    border: 1px solid var(--line); background: var(--bg); color: var(--ink);
+    font: inherit; font-size: 12.5px; padding: 5px 12px; border-radius: 999px; cursor: pointer;
+  }
+  .mini:hover { border-color: var(--accent); color: var(--accent); }
+
+  .sheet-in.wide { max-width: 640px; }
+  .entry-row {
+    display: grid; grid-template-columns: 1.4fr 1fr 76px 32px; gap: 8px;
+    align-items: center; margin-bottom: 8px;
+  }
+  .entry-row select, .entry-row input { padding: 7px 9px; font-size: 13px; }
+  .entry-del {
+    border: 1px solid var(--line); background: transparent; color: var(--muted);
+    border-radius: 8px; height: 32px; cursor: pointer; font-size: 14px; padding: 0;
+  }
+  .entry-del:hover { color: var(--red); border-color: var(--red); }
+  .entry-note { font-size: 12px; color: var(--muted); margin: -2px 0 10px; }
+
   .bar { display: flex; gap: 8px; align-items: center; margin-bottom: 10px; }
   .bar input { flex: 1; min-width: 0; }
   .bar .dash { color: var(--muted); }
@@ -254,7 +275,10 @@
   </div>
 
   <div class="card">
-    <h2>今日工時回報</h2>
+    <div class="card-head">
+      <h2>今日工時回報</h2>
+      <button class="mini" id="logs-edit">編輯</button>
+    </div>
     <div id="logs" class="muted">載入中…</div>
   </div>
 
@@ -331,6 +355,18 @@
     <div style="margin-top:12px"><a href="{{APP_ORIGIN}}/attendance/punch" target="_blank" rel="noopener">打錯卡？去申請補打卡 →</a></div>
   </div>
 </div>
+<div id="entry-sheet" class="sheet" hidden>
+  <div class="sheet-in wide">
+    <h3>今日工時回報</h3>
+    <div id="entry-rows"></div>
+    <button class="btn" id="entry-add" style="width:100%;margin-top:10px">＋ 新增一列</button>
+    <div class="btns" style="margin-top:14px">
+      <button class="btn" id="entry-cancel">取消</button>
+      <button class="btn good" id="entry-save">儲存</button>
+    </div>
+  </div>
+</div>
+
 <button id="gear" class="gear" title="外觀">⚙</button>
 <div id="sheet" class="sheet" hidden>
   <div class="sheet-in">
@@ -565,7 +601,7 @@ function saveTimer() {
 
 async function loadProjectLists() {
   try {
-    allProjects = await getJSON('/api/projects');
+    allProjects = await getJSON('/api/projects?all=1');
   } catch {
     allProjects = [];
   }
@@ -1280,6 +1316,108 @@ $('rec-project').addEventListener('change', () => {
 $('hist-sync').onclick = syncMonth;
 $('hist-from').addEventListener('change', () => loadHistory().catch(() => {}));
 $('hist-to').addEventListener('change', () => loadHistory().catch(() => {}));
+
+/* ---------------- 編輯今日工時回報 ---------------- */
+
+let entryRows = [];
+
+function projectOptions(selected, name) {
+  const seen = new Set();
+  const out = allProjects.map(p => {
+    seen.add(p.project_no);
+    return `<option value="${esc(p.project_no)}"${p.project_no === selected ? ' selected' : ''}>${esc(p.project_no)} ${esc(p.project_name)}</option>`;
+  });
+  if (selected && !seen.has(selected)) {
+    out.unshift(`<option value="${esc(selected)}" selected>${esc(selected)} ${esc(name || '')}</option>`);
+  }
+  return out.join('');
+}
+
+function renderEntries() {
+  const box = $('entry-rows');
+  if (!entryRows.length) {
+    box.innerHTML = '<div class="entry-note">今天還沒有紀錄，按下面「新增一列」。</div>';
+    return;
+  }
+
+  box.innerHTML = entryRows.map((r, i) => `
+    <div class="entry-row" data-i="${i}">
+      <select class="e-proj">${projectOptions(r.project_no, r.project_name)}</select>
+      <select class="e-work">${PHASES.map(p => `<option${p === r.work ? ' selected' : ''}>${p}</option>`).join('')}</select>
+      <input type="number" class="e-hours" step="0.25" min="0.25" max="24" value="${r.hours}">
+      <button class="entry-del" title="刪除">✕</button>
+    </div>`).join('');
+
+  box.querySelectorAll('.entry-row').forEach(el => {
+    const i = Number(el.dataset.i);
+    el.querySelector('.e-proj').onchange = ev => {
+      const p = allProjects.find(x => x.project_no === ev.target.value);
+      entryRows[i].project_no = ev.target.value;
+      entryRows[i].project_name = p ? p.project_name : '';
+      entryRows[i].accounting_no = p ? (p.accounting_no || '') : '';
+    };
+    el.querySelector('.e-work').onchange = ev => { entryRows[i].work = ev.target.value; };
+    el.querySelector('.e-hours').oninput = ev => { entryRows[i].hours = Number(ev.target.value) || 0; };
+    el.querySelector('.entry-del').onclick = () => { entryRows.splice(i, 1); renderEntries(); };
+  });
+}
+
+async function openEntrySheet() {
+  if (!allProjects.length) await loadProjectLists();
+  const data = await getJSON('/api/logs');
+  entryRows = (data.records || []).map(r => ({
+    project_no: r.project_no || '',
+    project_name: r.project_name || '',
+    accounting_no: r.accounting_no || '',
+    work: r.work || PHASES[0],
+    hours: Number(r.hours) || 0,
+  }));
+  renderEntries();
+  $('entry-sheet').hidden = false;
+}
+
+$('logs-edit').onclick = () => {
+  openEntrySheet().catch(e => toast(e.message, true));
+};
+
+$('entry-add').onclick = () => {
+  const p = allProjects[0];
+  entryRows.push({
+    project_no: p ? p.project_no : '',
+    project_name: p ? p.project_name : '',
+    accounting_no: p ? (p.accounting_no || '') : '',
+    work: PHASES[0],
+    hours: 1,
+  });
+  renderEntries();
+};
+
+$('entry-cancel').onclick = () => { $('entry-sheet').hidden = true; };
+$('entry-sheet').onclick = ev => { if (ev.target === $('entry-sheet')) $('entry-sheet').hidden = true; };
+
+$('entry-save').onclick = async () => {
+  if (!entryRows.length) { toast('至少要有一列', true); return; }
+  if (entryRows.some(r => !r.project_no)) { toast('每一列都要選專案', true); return; }
+  if (entryRows.some(r => !(r.hours > 0) || r.hours > 24)) { toast('時數要在 0–24 之間', true); return; }
+
+  const btn = $('entry-save');
+  btn.disabled = true;
+  try {
+    const res = await getJSON('/api/logs', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ date: today, records: entryRows }),
+    });
+    toast(`✔ 已更新，今日合計 ${res.dayTotal} h`);
+    $('entry-sheet').hidden = true;
+    loadLogs().catch(() => {});
+    loadHours().catch(() => {});
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+};
 
 /* ---------------- 啟動 ---------------- */
 
