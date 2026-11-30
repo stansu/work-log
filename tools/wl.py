@@ -733,9 +733,11 @@ def sync_range(c, start=None, end=None):
         done += len(chunk)
         print(f"    {done}/{len(dates)}", flush=True) if done % 100 == 0 else None
 
-    p = con.execute("SELECT COUNT(*) n FROM punch").fetchone()["n"]
-    w = con.execute("SELECT COUNT(*) n FROM worklog").fetchone()["n"]
-    total = con.execute("SELECT COALESCE(SUM(hours),0) s FROM worklog").fetchone()["s"]
+    lo = start or "2000-01-01"
+    p = con.execute("SELECT COUNT(*) FROM punch WHERE date BETWEEN ? AND ?", (lo, end)).fetchone()[0]
+    w = con.execute("SELECT COUNT(*) FROM worklog WHERE date BETWEEN ? AND ?", (lo, end)).fetchone()[0]
+    total = con.execute("SELECT COALESCE(SUM(hours),0) FROM worklog WHERE date BETWEEN ? AND ?",
+                        (lo, end)).fetchone()[0]
     con.close()
     return {"punch": p, "worklog": w, "total": round(float(total), 2)}
 

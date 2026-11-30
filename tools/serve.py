@@ -50,7 +50,7 @@ class Api:
         self.cookie = client.cookie_string()
         self.xsrf = client.xsrf()
 
-    def _request(self, path, method="GET", payload=None):
+    def _request(self, path, method="GET", payload=None, timeout=30):
         headers = {
             "User-Agent": UA,
             "Accept": "application/json",
@@ -67,7 +67,7 @@ class Api:
             data = json.dumps(payload or {}).encode()
 
         req = urllib.request.Request(self.base + path, data=data, headers=headers, method=method)
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
             text = resp.read().decode("utf-8", "replace")
 
         if text.lstrip().lower().startswith("<!doctype"):
@@ -80,8 +80,8 @@ class Api:
     def post(self, path, payload):
         return self._request(path, "POST", payload)
 
-    def api(self, path, method="GET", payload=None):
-        return self._request(path, method, payload)
+    def api(self, path, method="GET", payload=None, timeout=30):
+        return self._request(path, method, payload, timeout)
 
     def fetch_many(self, paths, workers=8):
         return self.get_many(paths, workers)
