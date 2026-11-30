@@ -383,7 +383,8 @@ function hhmmss(ms) {
 /* ---------------- 打卡狀態 ---------------- */
 
 const btnIn = $('btn-in'), btnOut = $('btn-out');
-let outTarget = null;   // "17:33" —— 由伺服器依工時規則算好
+let outTarget = null;
+let lunch = { start: '12:00', end: '13:30' };   // "17:33" —— 由伺服器依工時規則算好
 
 function updateCountdown() {
   const el = $('out-count');
@@ -416,6 +417,7 @@ function setPunchState(s) {
 
   // 打完上班卡、還沒下班 → 一直倒數到預計下班時間
   outTarget = (!s.out && s.in && s.outTarget) ? s.outTarget : null;
+  if (s.lunch && s.lunch.start && s.lunch.end) lunch = s.lunch;
   updateCountdown();
 }
 
@@ -591,6 +593,22 @@ function visibleProjects() {
   return out.filter(p => `${p.project_no} ${p.project_name}`.toLowerCase().includes(q));
 }
 
+/** 計時區間和午休重疊幾小時 */
+function lunchOverlap(startMs, endMs) {
+  const minutes = hhmm => {
+    const [h, m] = String(hhmm).split(':').map(Number);
+    return (Number.isFinite(h) ? h : 0) * 60 + (Number.isFinite(m) ? m : 0);
+  };
+
+  const base = new Date(startMs);
+  const dayStart = new Date(base.getFullYear(), base.getMonth(), base.getDate()).getTime();
+  const ls = dayStart + minutes(lunch.start) * 60000;
+  const le = dayStart + minutes(lunch.end) * 60000;
+
+  const overlapMs = Math.max(0, Math.min(endMs, le) - Math.max(startMs, ls));
+  return overlapMs / 3600000;
+}
+
 function renderTimer() {
   const box = $('timer');
 
@@ -599,7 +617,11 @@ function renderTimer() {
       <div class="timer-run">
         <div>
           <div class="p">${esc(pending.name)}</div>
-          <div class="st">${stamp(new Date(pending.start))} → ${stamp(new Date(pending.end))}</div>
+          <div class="st">${stamp(new Date(pending.start))} → ${stamp(new Date(pending.end))}${
+            pending.lunchHours > 0
+              ? ` · 已扣午休 ${Math.round(pending.lunchHours * 100) / 100} h`
+              : ''
+          }</div>
         </div>
         <div class="el">${pending.hours} h</div>
       </div>
@@ -625,7 +647,8 @@ function renderTimer() {
       <div class="timer-run">
         <div>
           <div class="p">${esc(timer.name)}</div>
-          <div class="st">${timer.no} · ${esc(timer.work)} · ${stamp(new Date(timer.start))} 開始</div>
+          <div class="st">${timer.no} · ${esc(timer.work)} · ${stamp(new Date(timer.start))} 開始 ·
+            實計 <span id="net-hint">—</span></div>
         </div>
         <div class="el" id="elapsed">${hhmmss(Date.now() - timer.start)}</div>
       </div>
@@ -639,9 +662,11 @@ function renderTimer() {
     };
     $('t-stop').onclick = () => {
       const end = Date.now();
-      // 四捨五入到 15 分鐘
-      const hours = Math.max(0.25, Math.round((end - timer.start) / 3600000 * 4) / 4);
-      pending = { ...timer, end, hours };
+      const raw = (end - timer.start) / 3600000;
+      const lunchHours = lunchOverlap(timer.start, end);
+      // 扣掉午休後四捨五入到 15 分鐘
+      const hours = Math.max(0.25, Math.round(Math.max(0, raw - lunchHours) * 4) / 4);
+      pending = { ...timer, end, hours, raw, lunchHours };
       timer = null; saveTimer(); renderTimer();
     };
     return;
@@ -788,8 +813,15 @@ async function commitPending() {
 
 setInterval(() => {
   if (!timer) return;
+  const now = Date.now();
   const el = $('elapsed');
-  if (el) el.textContent = hhmmss(Date.now() - timer.start);
+  if (el) el.textContent = hhmmss(now - timer.start);
+
+  const hint = $('net-hint');
+  if (hint) {
+    const net = Math.max(0, (now - timer.start) / 3600000 - lunchOverlap(timer.start, now));
+    hint.textContent = net.toFixed(1) + ' h';
+  }
 }, 1000);
 
 

@@ -143,7 +143,13 @@ def make_routes(api, ui_html, app_origin, cfg):
         s = api.get(f"/check/status?date={d}")
         in_time = fmt_ts(s.get("in"))
         out_time = fmt_ts(s.get("out"))
-        resp = {"date": d, **s, "in": in_time, "out": out_time}
+        resp = {
+            "date": d, **s, "in": in_time, "out": out_time,
+            "lunch": {
+                "start": cfg.get("lunchStart") or "12:00",
+                "end": cfg.get("lunchEnd") or "13:30",
+            },
+        }
         # 已上班、還沒下班 → 告訴前端該倒數到幾點（規則只在 compute_out 一處）
         if in_time and not out_time:
             try:
