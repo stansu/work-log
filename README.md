@@ -395,6 +395,10 @@ py tools\serve.py
 
 （`wscript.exe` 是 Windows 內建的，不是額外安裝。）
 
+記錄檔在 `%LOCALAPPDATA%\work-log\`，通常是
+`C:\Users\<你的帳號>\AppData\Local\work-log\auto-out.log`。
+最快的看法：雙擊 `deploy\open-log.bat`，會印出最後幾行並打開資料夾。
+
 **B. 動作改成 `pythonw.exe`**
 
 `pythonw` 不會開主控台。但要填完整路徑（例如
