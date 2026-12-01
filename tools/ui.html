@@ -275,7 +275,10 @@
   </div>
   <div class="hint">按住 1.2 秒才會送出（防誤觸）</div>
   <div class="hint-row">
-    <label><input type="checkbox" id="autoout"> 到點自動打下班卡</label>
+    <label title="需要讓這個頁面保持開著，關掉就不會打">
+      <input type="checkbox" id="autoout"> 到點自動打下班卡
+    </label>
+    <span class="muted" id="autoout-note" hidden>要開著這頁</span>
     <button class="mini" id="ask-notify">開啟通知</button>
   </div>
 
@@ -573,9 +576,11 @@ holdToFire(btnIn, () => punch('in'));
 // 自動打卡開關
 const autoout = $('autoout');
 autoout.checked = localStorage.getItem('wl_autoout') === '1';
+$('autoout-note').hidden = !autoout.checked;
 autoout.onchange = () => {
   localStorage.setItem('wl_autoout', autoout.checked ? '1' : '0');
-  toast(autoout.checked ? '到點會自動打下班卡' : '已關閉自動打卡');
+  $('autoout-note').hidden = !autoout.checked;
+  toast(autoout.checked ? '到點會自動打下班卡（需保持此頁開著）' : '已關閉自動打卡');
 };
 
 // 通知權限
