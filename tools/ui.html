@@ -70,7 +70,13 @@
   }
   .punch .count.due { font-weight: 700; }
   .punch.holding { background: var(--accent-dark); }
-  .hint { text-align: center; color: var(--muted); font-size: 12.5px; margin-bottom: 18px; }
+  .hint { text-align: center; color: var(--muted); font-size: 12.5px; }
+  .hint-row {
+    display: flex; justify-content: center; align-items: center; gap: 14px;
+    margin: 6px 0 18px; font-size: 12.5px; color: var(--muted);
+  }
+  .hint-row label { display: flex; align-items: center; gap: 5px; cursor: pointer; }
+  .hint-row input[type="checkbox"] { accent-color: var(--accent); }
 
   h2 { font-size: 14px; color: var(--muted); font-weight: 600; letter-spacing: .06em; margin: 0 0 10px; }
   table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
@@ -268,6 +274,10 @@
     <button class="punch" id="btn-out"><span class="fill"></span><span class="lbl">下班打卡</span><span class="count" id="out-count"></span></button>
   </div>
   <div class="hint">按住 1.2 秒才會送出（防誤觸）</div>
+  <div class="hint-row">
+    <label><input type="checkbox" id="autoout"> 到點自動打下班卡</label>
+    <button class="mini" id="ask-notify">開啟通知</button>
+  </div>
 
   <div class="card">
     <h2>專案計時</h2>
@@ -422,6 +432,33 @@ const btnIn = $('btn-in'), btnOut = $('btn-out');
 let outTarget = null;
 let lunch = { start: '12:00', end: '13:30' };   // "17:33" —— 由伺服器依工時規則算好
 
+function notifyDue() {
+  const body = `${outTarget} · 記得打下班卡`;
+  if ('Notification' in window && Notification.permission === 'granted') {
+    try {
+      new Notification('可以下班了', { body, tag: 'wl-out' });
+      return;
+    } catch (e) { /* 有些瀏覽器不允許在建構時顯示 */ }
+  }
+  toast('可以下班了：' + outTarget);
+}
+
+let handlingDue = false;
+
+async function onDue() {
+  const key = 'wl_out_done';
+  if (handlingDue || localStorage.getItem(key) === today) return;
+  handlingDue = true;
+  localStorage.setItem(key, today);
+
+  notifyDue();
+
+  if (localStorage.getItem('wl_autoout') === '1') {
+    await punch('out');
+    handlingDue = false;
+  }
+}
+
 function updateCountdown() {
   const el = $('out-count');
   if (!el) return;
@@ -435,6 +472,8 @@ function updateCountdown() {
   if (ms <= 0) {
     el.textContent = '可以下班了';
     el.classList.add('due');
+    // 只有「真的跨過那個時間」才處理；隔很久才開頁面就只顯示，不自動打卡
+    if (ms > -5 * 60000) onDue();
     return;
   }
   el.classList.remove('due');
@@ -530,6 +569,31 @@ async function punch(kind) {
 }
 
 holdToFire(btnIn, () => punch('in'));
+
+// 自動打卡開關
+const autoout = $('autoout');
+autoout.checked = localStorage.getItem('wl_autoout') === '1';
+autoout.onchange = () => {
+  localStorage.setItem('wl_autoout', autoout.checked ? '1' : '0');
+  toast(autoout.checked ? '到點會自動打下班卡' : '已關閉自動打卡');
+};
+
+// 通知權限
+function refreshNotifyButton() {
+  const btn = $('ask-notify');
+  if (!('Notification' in window)) { btn.hidden = true; return; }
+  if (Notification.permission === 'granted') { btn.hidden = true; return; }
+  btn.hidden = false;
+  btn.textContent = Notification.permission === 'denied' ? '通知被封鎖' : '開啟通知';
+  btn.disabled = Notification.permission === 'denied';
+}
+$('ask-notify').onclick = async () => {
+  if (!('Notification' in window)) return;
+  const p = await Notification.requestPermission();
+  refreshNotifyButton();
+  if (p === 'granted') toast('已開啟通知');
+};
+refreshNotifyButton();
 holdToFire(btnOut, () => punch('out'));
 
 /* ---------------- 今日工時 ---------------- */

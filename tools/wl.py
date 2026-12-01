@@ -484,6 +484,76 @@ def cmd_punch(c, kind, args):
         print(f"   （設定 auto-out 排程的話，會在 {est:%H:%M} 之後自動打卡）")
 
 
+def send_notification(title, body):
+    """盡量用系統原生通知；不行就印在終端機。"""
+    import subprocess
+
+    cmds = []
+    if sys.platform == "win32":
+        # Windows：用 PowerShell 的氣泡通知（Windows 10/11）
+        ps = (
+            "[reflection.assembly]::loadwithpartialname('System.Windows.Forms') > $null;"
+            "[reflection.assembly]::loadwithpartialname('System.Drawing') > $null;"
+            "$n = New-Object System.Windows.Forms.NotifyIcon;"
+            "$n.Icon = [System.Drawing.SystemIcons]::Information;"
+            "$n.Visible = $true;"
+            f"$n.ShowBalloonTip(10000, '{title}', '{body}', 'Info');"
+            "Start-Sleep -Seconds 10; $n.Dispose()"
+        )
+        cmds.append(["powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", ps])
+    elif sys.platform == "darwin":
+        cmds.append(["osascript", "-e",
+                     f'display notification "{body}" with title "{title}"'])
+    else:
+        cmds.append(["notify-send", "-a", "打卡小工具", title, body])
+
+    for cmd in cmds:
+        try:
+            subprocess.run(cmd, check=True, timeout=15,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return True
+        except (OSError, subprocess.SubprocessError):
+            continue
+
+    print(f"[通知] {title}：{body}")
+    return False
+
+
+def cmd_notify(c, args):
+    """該打下班卡了嗎？是的話跳提醒。給排程用（例如每天 17:30）。"""
+    date = args.date or today()
+    s = c.api(f"/check/status?date={date}")
+
+    if not s.get("in"):
+        print("今天還沒上班打卡，不提醒")
+        return
+    if s.get("out"):
+        print(f"已經打過下班卡：{fmt_ts(s['out'])}")
+        return
+
+    target = compute_out(fmt_ts(s["in"]), c.cfg, dt.date.fromisoformat(date))
+    now = dt.datetime.now()
+    minutes_left = int((dt.datetime.combine(now.date(), target) - now).total_seconds() // 60)
+
+    if minutes_left > args.before and not args.force:
+        print(f"還早（預計 {target:%H:%M} 下班，剩 {minutes_left} 分鐘）")
+        return
+
+    if minutes_left > 0:
+        title = f"再 {minutes_left} 分鐘下班"
+        body = f"上班 {fmt_ts(s['in'])}，預計 {target:%H:%M} 下班"
+    else:
+        title = "可以下班了"
+        body = f"上班 {fmt_ts(s['in'])}，已超過預計的 {target:%H:%M}"
+
+    if args.dry_run:
+        print(f"（--dry-run）{title}：{body}")
+        return
+
+    ok = send_notification(title, body)
+    print(("✔ 已送出通知：" if ok else "（沒有原生通知，已印在此）") + f"{title} — {body}")
+
+
 def cmd_auto_out(c, args):
     """到點了就打下班卡；沒上班、已打過、還沒到時間、超過下班時段都不動作。
 
@@ -1030,6 +1100,12 @@ def main():
         q.add_argument("--location", help="打卡地點代碼")
         q.add_argument("--yes", action="store_true", help="不問確認")
 
+    n = sub.add_parser("notify", help="該下班時跳系統通知（給排程用）")
+    n.add_argument("--date")
+    n.add_argument("--before", type=int, default=0, help="提前幾分鐘提醒（預設 0）")
+    n.add_argument("--force", action="store_true")
+    n.add_argument("--dry-run", action="store_true")
+
     a = sub.add_parser("auto-out", help="到下班時間就自動打下班卡（給排程用）")
     a.add_argument("--date")
     a.add_argument("--force", action="store_true", help="不管時間，直接打")
@@ -1097,6 +1173,8 @@ def main():
         cmd_status(c, args)
     elif args.cmd in ("in", "out"):
         cmd_punch(c, args.cmd, args)
+    elif args.cmd == "notify":
+        cmd_notify(c, args)
     elif args.cmd == "auto-out":
         cmd_auto_out(c, args)
     elif args.cmd == "records":
