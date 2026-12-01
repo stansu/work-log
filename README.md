@@ -378,6 +378,34 @@ py tools\serve.py
 
 「開始位置」要填專案資料夾（例如 `C:\path\to`），否則找不到 `config.json`。
 
+### 不跳出黑色 cmd 視窗
+
+排程器跑 `py`、`python` 這種主控台程式時一定會閃一個視窗。工作排程器裡那個
+「隱藏」勾選框**只會隱藏工作本身，不會隱藏視窗**。三個辦法：
+
+**A. 用附的 .vbs（推薦，什麼都不用改）**
+
+`deploy\win-auto-out.vbs` 和 `deploy\win-sync.vbs` 會用隱藏視窗執行，並把輸出寫到
+`%LOCALAPPDATA%\work-log\*.log`。工作排程器的動作改成：
+
+```
+程式或指令碼： wscript.exe
+新增引數：     "C:\path\to\deploy\win-auto-out.vbs"
+```
+
+（`wscript.exe` 是 Windows 內建的，不是額外安裝。）
+
+**B. 動作改成 `pythonw.exe`**
+
+`pythonw` 不會開主控台。但要填完整路徑（例如
+`C:\Users\你\AppData\Local\Programs\Python\Python312\pythonw.exe`），
+而且看不到任何輸出。程式已改成在沒有 stdout 時也能跑，不會因此壞掉。
+
+**C. 勾「不論使用者是否登入都執行」**
+
+這樣工作會跑在不同的 session，完全沒有視窗。缺點是建立時要輸入你的 Windows 密碼，
+而且讀不到網路磁碟。
+
 > 建立工作時勾「不論使用者是否登入都執行」會要求密碼；只勾「只在使用者登入時執行」
 > 就不用，但螢幕鎖定或登出就不會跑。
 

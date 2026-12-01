@@ -45,6 +45,15 @@ from http.cookiejar import MozillaCookieJar
 UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/131.0 Safari/537.36")
 
+# pythonw.exe（或在沒有主控台的情況下）執行時 sys.stdout 會是 None，
+# print() 會直接炸掉。補一個黑洞讓程式照樣能跑。
+if sys.stdout is None or sys.stderr is None:
+    _devnull = open(os.devnull, "w", encoding="utf-8")
+    if sys.stdout is None:
+        sys.stdout = _devnull
+    if sys.stderr is None:
+        sys.stderr = _devnull
+
 # Windows 的 cmd 預設不是 UTF-8，輸出中文到檔案時會炸；強制用 UTF-8
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")

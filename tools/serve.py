@@ -28,6 +28,15 @@ from wl import (Client, UA, backup_bytes, compute_out, csv_text, db,  # noqa: E4
                 db_save_punch, db_save_worklog, fmt_ts, load_config,
                 month_bounds, read_history, sync_month, sync_range, today)
 
+# pythonw.exe（或在沒有主控台的情況下）執行時 sys.stdout 會是 None，
+# print() 會直接炸掉。補一個黑洞讓程式照樣能跑。
+if sys.stdout is None or sys.stderr is None:
+    _devnull = open(os.devnull, "w", encoding="utf-8")
+    if sys.stdout is None:
+        sys.stdout = _devnull
+    if sys.stderr is None:
+        sys.stderr = _devnull
+
 # Windows 的 cmd 預設不是 UTF-8，輸出中文到檔案時會炸；強制用 UTF-8
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
