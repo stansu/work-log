@@ -413,6 +413,29 @@ py tools\serve.py
 > 建立工作時勾「不論使用者是否登入都執行」會要求密碼；只勾「只在使用者登入時執行」
 > 就不用，但螢幕鎖定或登出就不會跑。
 
+## 更新（不想用 git pull）
+
+`deploy\update.bat` 只下載三個程式檔並備份舊的，**不會動到你自己建的 bat／捷徑**：
+
+```
+deploy\update.bat
+```
+
+它做的事就是把 `tools\wl.py`、`tools\serve.py`、`tools\ui.html` 從 GitHub 抓下來
+（舊檔備份成 `*.bak`）。其他檔案一律不碰——所以你在資料夾裡放的通訊錄、
+自訂排程腳本、桌面捷徑都不受影響。
+
+要手動更新的話也是這三個檔：
+
+```
+https://raw.githubusercontent.com/stansu/work-log/main/tools/wl.py
+https://raw.githubusercontent.com/stansu/work-log/main/tools/serve.py
+https://raw.githubusercontent.com/stansu/work-log/main/tools/ui.html
+```
+
+補充：`git pull` 本身**也不會**覆蓋沒有被追蹤的檔案。除非你的 bat 是直接改 repo 裡
+既有的（例如 `deploy\serve.bat`），那才會被拉回來。不確定就先用 `git status` 看。
+
 ## 注意
 
 不是官方工具。使用前請先確認公司對自動化的規定。
