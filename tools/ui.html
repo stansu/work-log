@@ -671,6 +671,8 @@ function saveTimer() {
 async function loadProjectLists() {
   try {
     allProjects = await getJSON('/api/projects?all=1');
+    // 專案代號新 → 舊（202604077 這種是年月編號，大的新的）
+    allProjects.sort((a, b) => String(b.project_no).localeCompare(String(a.project_no)));
   } catch {
     allProjects = [];
   }
