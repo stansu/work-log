@@ -44,6 +44,94 @@ try:
 except (AttributeError, ValueError):
     pass
 
+REMINDER_HTML = """<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>可以下班了</title>
+<style>
+  :root { color-scheme: light dark; }
+  body {
+    margin: 0; height: 100vh; display: grid; place-items: center;
+    font: 15px/1.6 -apple-system, "Noto Sans TC", "PingFang TC", "Microsoft JhengHei", system-ui, sans-serif;
+    background: #f5f6f8; color: #1b2330;
+  }
+  @media (prefers-color-scheme: dark) { body { background: #14181d; color: #e8edf3; } }
+  .box { text-align: center; padding: 20px; width: 100%; box-sizing: border-box; }
+  .time { font-size: 40px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .msg { font-size: 17px; font-weight: 600; margin: 6px 0 2px; }
+  .sub { color: #6b7684; font-size: 13px; margin-bottom: 18px; }
+  @media (prefers-color-scheme: dark) { .sub { color: #98a3b0; } }
+  button {
+    font: inherit; font-weight: 600; border: 0; border-radius: 10px;
+    padding: 12px 22px; cursor: pointer; margin: 0 5px;
+  }
+  #punch { background: #1e7f4b; color: #fff; }
+  #punch:disabled { opacity: .5; cursor: default; }
+  #close { background: transparent; border: 1px solid #c9d0d8; color: inherit; }
+</style>
+</head>
+<body>
+  <div class="box">
+    <div class="time" id="time">--:--</div>
+    <div class="msg" id="msg">可以下班了</div>
+    <div class="sub" id="sub">記得打下班卡</div>
+    <div>
+      <button id="punch">打下班卡</button>
+      <button id="close">關閉</button>
+    </div>
+  </div>
+<script>
+  const $ = id => document.getElementById(id);
+
+  function tick() {
+    const d = new Date();
+    $('time').textContent = String(d.getHours()).padStart(2, '0') + ':' +
+      String(d.getMinutes()).padStart(2, '0') + ':' + String(d.getSeconds()).padStart(2, '0');
+  }
+  tick();
+  setInterval(tick, 1000);
+
+  fetch('/api/status').then(r => r.json()).then(s => {
+    if (s.out) {
+      $('msg').textContent = '今天已經打過下班卡';
+      $('sub').textContent = s.out;
+      $('punch').disabled = true;
+    } else if (s.in) {
+      $('sub').textContent = '上班 ' + s.in + (s.outTarget ? '，預計 ' + s.outTarget + ' 下班' : '');
+    }
+  }).catch(() => {});
+
+  $('punch').onclick = async () => {
+    const btn = $('punch');
+    btn.disabled = true;
+    btn.textContent = '送出中…';
+    try {
+      const res = await fetch('/api/punch', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ kind: 'out' }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '失敗');
+      $('msg').textContent = '✔ 下班打卡完成';
+      $('sub').textContent = data.time;
+      btn.textContent = '已打卡';
+      setTimeout(() => window.close(), 2200);
+    } catch (e) {
+      $('msg').textContent = '打卡失敗';
+      $('sub').textContent = e.message;
+      btn.disabled = false;
+      btn.textContent = '再試一次';
+    }
+  };
+
+  $('close').onclick = () => window.close();
+</script>
+</body>
+</html>"""
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOURS_TTL = 300  # 秒
 
@@ -419,6 +507,9 @@ def main():
 
             if path in ("/", "/index.html"):
                 return self._send(200, ui_html, "text/html; charset=utf-8")
+
+            if path == "/reminder":
+                return self._send(200, REMINDER_HTML, "text/html; charset=utf-8")
 
             if path == "/api/export":
                 kind = (query.get("type", ["punch"])[0] or "punch")

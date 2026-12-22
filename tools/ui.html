@@ -380,6 +380,18 @@
   </div>
 </div>
 
+<div id="due-sheet" class="sheet" hidden>
+  <div class="sheet-in" style="max-width:320px;text-align:center">
+    <div style="font-size:34px;font-weight:700" id="due-time">--:--</div>
+    <div style="font-size:17px;font-weight:600;margin:4px 0 2px">可以下班了</div>
+    <div class="muted" id="due-sub"></div>
+    <div class="btns" style="margin-top:18px">
+      <button class="btn" id="due-close">關閉</button>
+      <button class="btn good" id="due-punch">打下班卡</button>
+    </div>
+  </div>
+</div>
+
 <button id="gear" class="gear" title="外觀">⚙</button>
 <div id="sheet" class="sheet" hidden>
   <div class="sheet-in">
@@ -448,18 +460,54 @@ function notifyDue() {
 
 let handlingDue = false;
 
+function openReminderWindow(target) {
+  const w = 420;
+  const h = 340;
+  const left = Math.max(0, Math.round((window.screen.width - w) / 2));
+  const top = Math.max(0, Math.round((window.screen.height - h) / 2));
+
+  try {
+    // 同一個名字 → 不會開第二個；但只有「使用者手勢」觸發的才不會被擋
+    const win = window.open('/reminder', 'wl-reminder',
+      `width=${w},height=${h},left=${left},top=${top},resizable=no`);
+    if (win) {
+      win.focus();
+      return true;
+    }
+  } catch (e) { /* 被擋就往下走 */ }
+
+  // 被擋住了：改用頁面上的對話框
+  const dlg = $('due-sheet');
+  if (dlg) {
+    $('due-time').textContent = new Date().toTimeString().slice(0, 5);
+    $('due-sub').textContent = target ? `預計 ${target} 下班` : '今天已經打過下班卡';
+    dlg.hidden = false;
+    if (Notification.permission === 'granted') {
+      try {
+        new Notification('可以下班了', { body: `${outTarget} · 記得打下班卡`, tag: 'wl-out' });
+      } catch (e) { /* 忽略 */ }
+    }
+  }
+  return false;
+}
+
 async function onDue() {
   const key = 'wl_out_done';
   if (handlingDue || localStorage.getItem(key) === today) return;
   handlingDue = true;
   localStorage.setItem(key, today);
 
-  notifyDue();
+  const target = outTarget;
+  const auto = localStorage.getItem('wl_autoout') === '1';
 
-  if (localStorage.getItem('wl_autoout') === '1') {
-    await punch('out');
-    handlingDue = false;
+  if (auto) {
+    await punch('out');        // 先打，popup 會顯示已打卡
+  } else {
+    notifyDue();
   }
+
+  openReminderWindow(target);
+  handlingDue = false;
 }
 
 function updateCountdown() {
@@ -1061,6 +1109,15 @@ function renderSheet() {
   drawSw($('sw-accent2'), ACCENTS2, 'accent2');
 }
 
+$('due-close').onclick = () => { $('due-sheet').hidden = true; };
+$('due-sheet').onclick = ev => { if (ev.target === $('due-sheet')) $('due-sheet').hidden = true; };
+$('due-punch').onclick = async () => {
+  $('due-punch').disabled = true;
+  await punch('out');
+  $('due-sheet').hidden = true;
+  $('due-punch').disabled = false;
+};
+
 $('gear').onclick = () => { renderSheet(); $('sheet').hidden = false; };
 $('sheet-close').onclick = () => { $('sheet').hidden = true; };
 $('sheet').onclick = ev => { if (ev.target === $('sheet')) $('sheet').hidden = true; };
@@ -1085,10 +1142,12 @@ const PROJ_COLS = [
 const PROJ_DETAIL_COLS = [
   { k: 'date', t: '日期' }, { k: 'work', t: '階段' },
   { k: 'hours', t: '時數', num: true },
+  { k: 'status', t: '備註', muted: true },
 ];
 const ITEM_COLS = [
   { k: 'date', t: '日期' }, { k: 'project_no', t: '專案代號' }, { k: 'project_name', t: '專案名稱' },
   { k: 'work', t: '階段' }, { k: 'hours', t: '時數', num: true },
+  { k: 'status', t: '備註', muted: true },
 ];
 
 let histData = null;
@@ -1116,7 +1175,17 @@ function recRows() {
 
   const out = [];
   for (const d of histData.days) {
-    for (const p of d.projects) out.push({ date: d.date, ...p });
+    const status = d.status || '';
+
+    if (!d.projects.length) {
+      // 請假、早退這種沒有工時的，也留一列，才看得到
+      if (status && recMode === 'item') {
+        out.push({ date: d.date, project_no: '', project_name: '', work: '', hours: 0, status });
+      }
+      continue;
+    }
+
+    for (const p of d.projects) out.push({ date: d.date, ...p, status });
   }
 
   if (recMode === 'item') return out;
