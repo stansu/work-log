@@ -15,9 +15,10 @@ A Python tool for clocking in/out and reporting work hours in a company attendan
 | Feature | Details |
 | --- | --- |
 | Misclick protection | hold the punch button for 1.2 seconds; already-punched buttons are locked |
-| End-of-day reminder | countdown to zero then a desktop notification; optional auto clock-out |
+| End-of-day reminder | countdown to zero, a desktop notification, and a small standalone popup window; optional auto clock-out |
 | Project timer | filter projects by typing (most recently used first) → start/stop → hours computed automatically (lunch break subtracted); start/end times remain editable and recompute |
 | Today's work log | every entry plus total for the day; edit project/stage/hours, delete, or add manually |
+| Leave marker | the 備註 column in the records views shows 請假 / 早退; days without hours still get a row |
 | Monthly hours | daily subtotals and monthly total, collapsible |
 | Monthly punches | collapsible list |
 | Leave | remaining annual leave, pending approvals, link to a missed-punch request |
@@ -96,8 +97,13 @@ At the bottom, **History (local database)** lets you pick a month and sync it, t
 | --- | --- | --- |
 | Page countdown | page open | remaining time under the clock-out button; changes to "you can leave" |
 | Desktop notification | page open | notification at the out time (grant permission first) |
+| Popup window | page open | small `/reminder` window with "clock out" and "close" buttons |
 | Auto punch-out | page open + checked | clicks clock-out at the out time |
 | `auto-out` schedule | no page needed | server-side periodic check; most reliable |
+
+The popup window is a `window.open` of `/reminder`; if the browser blocks it, the page shows a
+dialog with the same "clock out" button instead. Browsers block pop-ups that were not triggered
+by a click, so that fallback is the common path.
 
 The in-page auto clock-out only fires when you are actually watching it cross the scheduled time. Opening the page at 22:00 shows "you can leave" but does **not** submit a late punch — avoiding a surprise record in the middle of the night.
 
