@@ -97,13 +97,18 @@ At the bottom, **History (local database)** lets you pick a month and sync it, t
 | --- | --- | --- |
 | Page countdown | page open | remaining time under the clock-out button; changes to "you can leave" |
 | Desktop notification | page open | notification at the out time (grant permission first) |
-| Popup window | page open | small `/reminder` window with "clock out" and "close" buttons |
+| Desktop popup window | `serve.py` running | an actual OS window (Tk) with "clock out" and "close" buttons |
 | Auto punch-out | page open + checked | clicks clock-out at the out time |
 | `auto-out` schedule | no page needed | server-side periodic check; most reliable |
 
-The popup window is a `window.open` of `/reminder`; if the browser blocks it, the page shows a
-dialog with the same "clock out" button instead. Browsers block pop-ups that were not triggered
-by a click, so that fallback is the common path.
+The desktop popup is a real Tk window (standard library `tkinter`) opened by `serve.py` once the
+out time arrives — one per day, while `serve.py` is running. You can also open it by hand:
+
+```bash
+python3 tools/wl.py popup
+```
+
+Windows' official Python includes tkinter; on Linux install it separately (e.g. `python3-tk`).
 
 The in-page auto clock-out only fires when you are actually watching it cross the scheduled time. Opening the page at 22:00 shows "you can leave" but does **not** submit a late punch — avoiding a surprise record in the middle of the night.
 

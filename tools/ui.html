@@ -461,34 +461,17 @@ function notifyDue() {
 let handlingDue = false;
 
 function openReminderWindow(target) {
-  const w = 420;
-  const h = 340;
-  const left = Math.max(0, Math.round((window.screen.width - w) / 2));
-  const top = Math.max(0, Math.round((window.screen.height - h) / 2));
+  // 不開瀏覽器視窗；桌面視窗由 serve.py 的 watcher 開（見 wl.py popup）。
+  // 這裡只顯示頁面上的對話框，當作順帶的畫面提示。
+  $('due-time').textContent = new Date().toTimeString().slice(0, 5);
+  $('due-sub').textContent = target ? `預計 ${target} 下班` : '今天已經打過下班卡';
+  $('due-sheet').hidden = false;
 
-  try {
-    // 同一個名字 → 不會開第二個；但只有「使用者手勢」觸發的才不會被擋
-    const win = window.open('/reminder', 'wl-reminder',
-      `width=${w},height=${h},left=${left},top=${top},resizable=no`);
-    if (win) {
-      win.focus();
-      return true;
-    }
-  } catch (e) { /* 被擋就往下走 */ }
-
-  // 被擋住了：改用頁面上的對話框
-  const dlg = $('due-sheet');
-  if (dlg) {
-    $('due-time').textContent = new Date().toTimeString().slice(0, 5);
-    $('due-sub').textContent = target ? `預計 ${target} 下班` : '今天已經打過下班卡';
-    dlg.hidden = false;
-    if (Notification.permission === 'granted') {
-      try {
-        new Notification('可以下班了', { body: `${outTarget} · 記得打下班卡`, tag: 'wl-out' });
-      } catch (e) { /* 忽略 */ }
-    }
+  if ('Notification' in window && Notification.permission === 'granted') {
+    try {
+      new Notification('可以下班了', { body: `${target || ''} · 記得打下班卡`, tag: 'wl-out' });
+    } catch (e) { /* 忽略 */ }
   }
-  return false;
 }
 
 async function onDue() {

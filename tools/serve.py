@@ -16,6 +16,7 @@ import datetime as dt
 import json
 import os
 import sys
+import subprocess
 import threading
 import time
 import urllib.parse
@@ -25,7 +26,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from wl import (Client, UA, backup_bytes, compute_out, csv_text, db,  # noqa: E402
-                db_save_punch, db_save_worklog, fmt_ts, load_config,
+                db_path, db_save_punch, db_save_worklog, fmt_ts, load_config,
                 month_bounds, read_history, sync_month, sync_range, today)
 
 # pythonw.exe（或在沒有主控台的情況下）執行時 sys.stdout 會是 None，
@@ -457,6 +458,58 @@ def make_routes(api, ui_html, app_origin, cfg):
     }
 
 
+def spawn_popup():
+    """用另一個程序開 tkinter 視窗（Tk 必須在主執行緒）。"""
+    exe = sys.executable
+    if os.name == "nt" and exe.lower().endswith("python.exe"):
+        alt = exe[:-len("python.exe")] + "pythonw.exe"
+        if os.path.isfile(alt):
+            exe = alt
+
+    kwargs = {}
+    if os.name == "nt":
+        kwargs["creationflags"] = (getattr(subprocess, "DETACHED_PROCESS", 0)
+                                   | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
+
+    try:
+        subprocess.Popen([exe, os.path.join(HERE, "wl.py"), "popup"],
+                         cwd=HERE, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         **kwargs)
+    except OSError as exc:
+        print("⚠ 開不了提示視窗：", exc, file=sys.stderr)
+
+
+def watch_out_popup(api, cfg):
+    """每 30 秒看一次：到下班時間且還沒打卡，就跳一次桌面視窗（一天一次）。"""
+    marker = os.path.join(os.path.dirname(db_path()), ".popup-shown")
+
+    while True:
+        try:
+            date = today()
+            s = api.get(f"/check/status?date={date}")
+            in_time = fmt_ts(s.get("in"))
+
+            if in_time and not s.get("out"):
+                target = compute_out(in_time, cfg, dt.date.fromisoformat(date)).strftime("%H:%M")
+                now = dt.datetime.now()
+
+                if now.strftime("%H:%M") >= target:
+                    shown = ""
+                    if os.path.isfile(marker):
+                        with open(marker, encoding="utf-8") as f:
+                            shown = f.read().strip()
+
+                    if shown != date:
+                        with open(marker, "w", encoding="utf-8") as f:
+                            f.write(date)
+                        spawn_popup()
+        except Exception as exc:  # noqa: BLE001
+            print("watch:", exc, file=sys.stderr)
+
+        time.sleep(30)
+
+
 def main():
     ap = argparse.ArgumentParser(description="本機網頁介面")
     ap.add_argument("--port", type=int, default=8787)
@@ -563,6 +616,8 @@ def main():
                 self._json(200, fn(body))
             except Exception as exc:  # noqa: BLE001
                 self._json(500, {"error": str(exc)})
+
+    threading.Thread(target=watch_out_popup, args=(api, client.cfg), daemon=True).start()
 
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     print(f"打卡介面： http://127.0.0.1:{args.port}")

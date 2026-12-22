@@ -563,6 +563,101 @@ def cmd_notify(c, args):
     print(("✔ 已送出通知：" if ok else "（沒有原生通知，已印在此）") + f"{title} — {body}")
 
 
+def cmd_popup(c, args):
+    """跳出一個 Windows 視窗（tkinter），到點提醒打下班卡。"""
+    try:
+        import tkinter as tk
+    except ImportError:
+        die("這台機器的 Python 沒有 tkinter。Windows 官方安裝通常內建；\n"
+            "  Linux 要另外裝（例如 sudo dnf install python3-tk）。")
+
+    date = args.date or today()
+    s = c.api(f"/check/status?date={date}")
+    in_time = fmt_ts(s.get("in"))
+    out_time = fmt_ts(s.get("out"))
+    target = compute_out(in_time, c.cfg, dt.date.fromisoformat(date)).strftime("%H:%M") if in_time else None
+
+    root = tk.Tk()
+    root.title("可以下班了")
+    root.geometry("380x230")
+    root.attributes("-topmost", True)
+    root.resizable(False, False)
+    root.configure(bg="#f5f6f8")
+
+    try:
+        root.iconify()
+        root.deiconify()
+    except tk.TclError:
+        pass
+    try:
+        root.bell()
+    except tk.TclError:
+        pass
+
+    clock = tk.Label(root, font=("Segoe UI", 34, "bold"), bg="#f5f6f8", fg="#1b2330")
+    clock.pack(pady=(16, 0))
+
+    title = tk.Label(root, text="可以下班了", font=("Microsoft JhengHei", 15, "bold"),
+                     bg="#f5f6f8", fg="#1b2330")
+    title.pack()
+
+    sub_text = ""
+    if in_time and target:
+        sub_text = f"上班 {in_time}，預計 {target} 下班"
+    elif out_time:
+        sub_text = f"今天已經打過下班卡 {out_time}"
+    sub = tk.Label(root, text=sub_text, font=("Microsoft JhengHei", 10),
+                   bg="#f5f6f8", fg="#6b7684")
+    sub.pack(pady=(2, 14))
+
+    def tick():
+        clock.config(text=dt.datetime.now().strftime("%H:%M:%S"))
+        root.after(1000, tick)
+
+    def do_close():
+        root.destroy()
+
+    def do_punch():
+        btn.config(state="disabled", text="送出中…")
+        try:
+            cur = c.api(f"/check/status?date={date}")
+            if cur.get("out"):
+                sub.config(text=f"今天已經打過下班卡 {fmt_ts(cur['out'])}")
+                btn.config(text="已打卡")
+                root.after(2000, root.destroy)
+                return
+            location = cur.get("out_position") or c.cfg.get("outLocation") or ""
+            c.api("/check/punch-out", "POST", {"location": location, "date": date})
+            after = c.api(f"/check/status?date={date}")
+            if not after.get("out"):
+                raise RuntimeError("送出後狀態沒更新，請手動確認")
+            sub.config(text=f"✔ 下班打卡完成 {fmt_ts(after['out'])}")
+            btn.config(text="已打卡")
+            title.config(text="打卡完成")
+            root.after(2000, root.destroy)
+        except Exception as exc:  # noqa: BLE001
+            sub.config(text=f"失敗：{exc}")
+            btn.config(state="normal", text="再試一次")
+
+    row = tk.Frame(root, bg="#f5f6f8")
+    row.pack()
+
+    btn = tk.Button(row, text="打下班卡", font=("Microsoft JhengHei", 11, "bold"),
+                    bg="#1a7f4b", fg="white", activebackground="#14663c", activeforeground="white",
+                    relief="flat", padx=18, pady=9, cursor="hand2", command=do_punch)
+    btn.pack(side="left", padx=6)
+
+    if out_time:
+        btn.config(state="disabled", text="已打卡")
+
+    tk.Button(row, text="關閉", font=("Microsoft JhengHei", 11),
+              bg="#f5f6f8", fg="#1b2330", relief="solid", padx=18, pady=9,
+              cursor="hand2", command=do_close).pack(side="left", padx=6)
+
+    tick()
+    root.mainloop()
+
+
 def cmd_auto_out(c, args):
     """到點了就打下班卡；沒上班、已打過、還沒到時間、超過下班時段都不動作。
 
@@ -1109,6 +1204,9 @@ def main():
         q.add_argument("--location", help="打卡地點代碼")
         q.add_argument("--yes", action="store_true", help="不問確認")
 
+    pp = sub.add_parser("popup", help="跳出桌面提醒視窗（tkinter）")
+    pp.add_argument("--date")
+
     n = sub.add_parser("notify", help="該下班時跳系統通知（給排程用）")
     n.add_argument("--date")
     n.add_argument("--before", type=int, default=0, help="提前幾分鐘提醒（預設 0）")
@@ -1182,6 +1280,8 @@ def main():
         cmd_status(c, args)
     elif args.cmd in ("in", "out"):
         cmd_punch(c, args.cmd, args)
+    elif args.cmd == "popup":
+        cmd_popup(c, args)
     elif args.cmd == "notify":
         cmd_notify(c, args)
     elif args.cmd == "auto-out":
