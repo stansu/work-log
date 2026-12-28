@@ -563,6 +563,57 @@ def cmd_notify(c, args):
     print(("✔ 已送出通知：" if ok else "（沒有原生通知，已印在此）") + f"{title} — {body}")
 
 
+def cmd_doctor(c, args):
+    """檢查環境：會不會跳視窗、幾點會跳。"""
+    ok = True
+
+    print(f"Python      {sys.version.split()[0]}  ({sys.platform})")
+
+    try:
+        import tkinter
+        print(f"tkinter     ✔ Tk {tkinter.TkVersion}")
+    except Exception as exc:  # noqa: BLE001
+        ok = False
+        print(f"tkinter     ✖ {exc}")
+
+    print(f"設定檔      {c.cfg.get('_configPath', '?')}")
+    print(f"資料庫      {db_path()}")
+
+    try:
+        s = c.api(f"/check/status?date={today()}")
+        in_time = fmt_ts(s.get("in"))
+        out_time = fmt_ts(s.get("out"))
+
+        if not in_time:
+            print("今日打卡    ✖ 還沒上班打卡")
+        elif out_time:
+            print(f"今日打卡    ✔ 已打下班卡（{out_time}）")
+        else:
+            target = compute_out(in_time, c.cfg, dt.date.today())
+            left = (dt.datetime.combine(dt.date.today(), target) - dt.datetime.now()).total_seconds() / 60
+            print(f"今日打卡    上班 {in_time} → 預計 {target:%H:%M} 下班")
+            if left > 0:
+                print(f"提醒視窗    還要等 {int(left)} 分鐘")
+            else:
+                print("提醒視窗    時間到了，serve.py 開著的話應該已經跳了")
+    except SystemExit:
+        ok = False
+        print("連線        ✖ 查不到狀態")
+    except Exception as exc:  # noqa: BLE001
+        ok = False
+        print(f"連線        ✖ {exc}")
+
+    marker = os.path.join(os.path.dirname(db_path()), ".popup-shown")
+    shown = ""
+    if os.path.isfile(marker):
+        with open(marker, encoding="utf-8") as f:
+            shown = f.read().strip()
+    print(f"今天跳過     {'是（' + shown + '）' if shown == today() else '否'}")
+
+    print("\n" + ("環境沒問題" if ok else "有 ✖ 的項目要先處理"))
+    return 0 if ok else 1
+
+
 def cmd_popup(c, args):
     """跳出一個 Windows 視窗（tkinter），到點提醒打下班卡。"""
     try:
@@ -1204,6 +1255,8 @@ def main():
         q.add_argument("--location", help="打卡地點代碼")
         q.add_argument("--yes", action="store_true", help="不問確認")
 
+    sub.add_parser("doctor", help="檢查下班提醒會不會正常跳")
+
     pp = sub.add_parser("popup", help="跳出桌面提醒視窗（tkinter）")
     pp.add_argument("--date")
 
@@ -1280,6 +1333,8 @@ def main():
         cmd_status(c, args)
     elif args.cmd in ("in", "out"):
         cmd_punch(c, args.cmd, args)
+    elif args.cmd == "doctor":
+        sys.exit(cmd_doctor(c, args))
     elif args.cmd == "popup":
         cmd_popup(c, args)
     elif args.cmd == "notify":

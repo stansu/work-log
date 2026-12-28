@@ -471,11 +471,17 @@ def spawn_popup():
         kwargs["creationflags"] = (getattr(subprocess, "DETACHED_PROCESS", 0)
                                    | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
 
+    # 視窗程序是背景跑的，錯誤要留 log 才看得到（例如沒有 tkinter）
+    log_path = os.path.join(os.path.dirname(db_path()), "popup.log")
+    try:
+        log = open(log_path, "a", encoding="utf-8")
+    except OSError:
+        log = subprocess.DEVNULL
+
     try:
         subprocess.Popen([exe, os.path.join(HERE, "wl.py"), "popup"],
                          cwd=HERE, stdin=subprocess.DEVNULL,
-                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                         **kwargs)
+                         stdout=log, stderr=log, **kwargs)
     except OSError as exc:
         print("⚠ 開不了提示視窗：", exc, file=sys.stderr)
 
@@ -503,6 +509,7 @@ def watch_out_popup(api, cfg):
                     if shown != date:
                         with open(marker, "w", encoding="utf-8") as f:
                             f.write(date)
+                        print(f"⏰ 下班提醒：{date} {target} 到了，開視窗", flush=True)
                         spawn_popup()
         except Exception as exc:  # noqa: BLE001
             print("watch:", exc, file=sys.stderr)
@@ -621,6 +628,7 @@ def main():
 
     server = ThreadingHTTPServer(("127.0.0.1", args.port), Handler)
     print(f"打卡介面： http://127.0.0.1:{args.port}")
+    print("下班提醒：在跑（每 30 秒檢查，到點會跳出視窗）")
     print("（只綁在本機，關掉這個終端機就結束）")
     try:
         server.serve_forever()

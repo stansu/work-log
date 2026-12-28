@@ -98,6 +98,7 @@ At the bottom, **History (local database)** lets you pick a month and sync it, t
 | Page countdown | page open | remaining time under the clock-out button; changes to "you can leave" |
 | Desktop notification | page open | notification at the out time (grant permission first) |
 | Desktop popup window | `serve.py` running | an actual OS window (Tk) with "clock out" and "close" buttons |
+| `doctor` | — | prints whether tkinter works and when the reminder will fire |
 | Auto punch-out | page open + checked | clicks clock-out at the out time |
 | `auto-out` schedule | no page needed | server-side periodic check; most reliable |
 
@@ -109,6 +110,18 @@ python3 tools/wl.py popup
 ```
 
 Windows' official Python includes tkinter; on Linux install it separately (e.g. `python3-tk`).
+
+**Checking it will fire**
+
+```bash
+python3 tools/wl.py doctor   # tkinter? clocked in? what time will it fire?
+python3 tools/wl.py popup    # show the window immediately
+```
+
+`serve.py` must be running for the automatic one; it prints a line on start and again when the
+window opens. Errors from the popup process go to `popup.log` next to the database.
+To test without waiting: temporarily set `"workHours": 0.1` in config, delete `.popup-shown`
+next to the database, restart `serve.py`, and the window should appear within a minute.
 
 The in-page auto clock-out only fires when you are actually watching it cross the scheduled time. Opening the page at 22:00 shows "you can leave" but does **not** submit a late punch — avoiding a surprise record in the middle of the night.
 
