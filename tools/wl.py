@@ -569,6 +569,16 @@ def cmd_doctor(c, args):
 
     print(f"Python      {sys.version.split()[0]}  ({sys.platform})")
 
+    # serve.py 有沒有在跑（桌面視窗是它開的）
+    port = getattr(args, "port", None) or 8787
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/status", timeout=8) as resp:
+            json.loads(resp.read().decode("utf-8", "replace"))
+        print(f"serve.py    ✔ 127.0.0.1:{port} 有回應")
+    except Exception:  # noqa: BLE001
+        ok = False
+        print(f"serve.py    ✖ 127.0.0.1:{port} 連不上（自動視窗要它跑著才會跳）")
+
     try:
         import tkinter
         print(f"tkinter     ✔ Tk {tkinter.TkVersion}")
@@ -1255,7 +1265,8 @@ def main():
         q.add_argument("--location", help="打卡地點代碼")
         q.add_argument("--yes", action="store_true", help="不問確認")
 
-    sub.add_parser("doctor", help="檢查下班提醒會不會正常跳")
+    dc = sub.add_parser("doctor", help="檢查下班提醒會不會正常跳")
+    dc.add_argument("--port", type=int, default=8787)
 
     pp = sub.add_parser("popup", help="跳出桌面提醒視窗（tkinter）")
     pp.add_argument("--date")

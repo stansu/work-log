@@ -141,14 +141,34 @@ _lock = threading.Lock()
 
 
 class Api:
-    """登入後把 cookie 固定下來，之後每個請求自己帶，這樣才能多執行緒併發。"""
+    """登入後把 cookie 固定下來，之後每個請求自己帶，這樣才能多執行緒併發。
+
+    session 大約兩小時就過期，所以遇到登入頁時要重新登入一次並更新快照。
+    """
 
     def __init__(self, client):
+        self.client = client
         self.base = client.cfg["appOrigin"].rstrip("/")
         self.cookie = client.cookie_string()
         self.xsrf = client.xsrf()
+        self._lock = threading.Lock()
+        self._refreshed_at = 0.0
 
-    def _request(self, path, method="GET", payload=None, timeout=30):
+    def refresh(self):
+        """重新登入並更新 cookie 快照（多執行緒只會有一個去登入）。"""
+        with self._lock:
+            now = time.time()
+            if now - self._refreshed_at < 3:
+                return
+            try:
+                self.client.login(use_cache=True)
+            except SystemExit as exc:
+                raise RuntimeError("重新登入失敗") from exc
+            self.cookie = self.client.cookie_string()
+            self.xsrf = self.client.xsrf()
+            self._refreshed_at = now
+
+    def _request(self, path, method="GET", payload=None, timeout=30, retry=True):
         headers = {
             "User-Agent": UA,
             "Accept": "application/json",
@@ -169,7 +189,11 @@ class Api:
             text = resp.read().decode("utf-8", "replace")
 
         if text.lstrip().lower().startswith("<!doctype"):
-            raise RuntimeError("登入狀態失效，請重開 serve.py")
+            # session 過期：重新登入一次再試
+            if retry:
+                self.refresh()
+                return self._request(path, method, payload, timeout, retry=False)
+            raise RuntimeError("登入狀態失效（重新登入後還是拿到登入頁）")
         return json.loads(text)
 
     def get(self, path):
@@ -458,6 +482,16 @@ def make_routes(api, ui_html, app_origin, cfg):
     }
 
 
+def watch_log(msg):
+    """watcher 的紀錄（資料庫旁邊），出問題時看這個。"""
+    try:
+        path = os.path.join(os.path.dirname(db_path()), "watch.log")
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(f"{dt.datetime.now():%Y-%m-%d %H:%M:%S} {msg}\n")
+    except OSError:
+        pass
+
+
 def spawn_popup():
     """用另一個程序開 tkinter 視窗（Tk 必須在主執行緒）。"""
     exe = sys.executable
@@ -489,6 +523,7 @@ def spawn_popup():
 def watch_out_popup(api, cfg):
     """每 30 秒看一次：到下班時間且還沒打卡，就跳一次桌面視窗（一天一次）。"""
     marker = os.path.join(os.path.dirname(db_path()), ".popup-shown")
+    watch_log("watcher 啟動")
 
     while True:
         try:
@@ -510,9 +545,11 @@ def watch_out_popup(api, cfg):
                         with open(marker, "w", encoding="utf-8") as f:
                             f.write(date)
                         print(f"⏰ 下班提醒：{date} {target} 到了，開視窗", flush=True)
+                        watch_log(f"到點 {date} {target}，開視窗")
                         spawn_popup()
         except Exception as exc:  # noqa: BLE001
             print("watch:", exc, file=sys.stderr)
+            watch_log(f"錯誤：{exc}")
 
         time.sleep(30)
 

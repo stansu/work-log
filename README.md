@@ -119,7 +119,12 @@ python3 tools/wl.py popup    # show the window immediately
 ```
 
 `serve.py` must be running for the automatic one; it prints a line on start and again when the
-window opens. Errors from the popup process go to `popup.log` next to the database.
+window opens. Errors from the popup process go to `popup.log`, and the watcher's own activity to
+`watch.log`, both next to the database.
+
+The in-page dialog and the OS window are separate: the dialog is part of the web page's countdown,
+the window is opened by `serve.py`. If you only see the dialog, `serve.py` is not running, could
+not reach the system, or its session expired — the server now re-logs in automatically.
 To test without waiting: temporarily set `"workHours": 0.1` in config, delete `.popup-shown`
 next to the database, restart `serve.py`, and the window should appear within a minute.
 
